@@ -5,7 +5,7 @@ import { db } from "../../helpers/db.ts";
 import { describeIntegracao } from "../../helpers/integracao.ts";
 
 /**
- * ADA-319: verifica as tabelas globais e funções SECURITY DEFINER da migração 0203, chamadas como `nod_app` dentro de
+ * ADA-319: verifica as tabelas globais e funções SECURITY DEFINER da migração 0205, chamadas como `nod_app` dentro de
  * transações desfeitas: autorização (`dono`/`admin` vs `membro`), validação de domínios, allowlist de apps, pedidos
  * pendentes de entrada por link e trilha no `eventos_workspace`.
  */
@@ -41,7 +41,7 @@ async function linkConvite(tx: Tx, tenant: string, por: string, limite = 10) {
   return token;
 }
 
-describeIntegracao("workspaces: controles de segurança do admin (0203)", () => {
+describeIntegracao("workspaces: controles de segurança do admin (0205)", () => {
   it("padrões iniciais da segurança e restrição por papel (dono/admin sim, membro não)", async () => {
     await desfeita(async (tx) => {
       const dono = await conta(tx, "leapy.test");
