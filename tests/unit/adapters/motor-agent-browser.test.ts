@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { alvoDoMotor, ARGS_CHROME_DO_BOT, cookieVale, LIMITE_NOME_BYTES, binarioAgentBrowser, CACHES_DO_PERFIL, chaveDoBot, criarMotorAgentBrowser, type ExecutorProcesso, FalhaNavegador, identificacaoComJanela, lerAbas, SESSAO_IDENTIDADE, lerLeitura, lerResposta, nomeDaSessao, nomeDeArquivo, pastaDoBot, caminhoDoSocket, dirSocketPadrao, LIMITE_CAMINHO_SOCKET, prepararDirSocket, snapshotCercado, lerIdentidadeSnapshot, ORCAMENTO_SNAPSHOT_MS, PRAZO_PRINT_SNAPSHOT_MS } from "../../../src/adapters/navegador/motor-agent-browser.ts";
+import { alvoDoMotor, ARGS_CHROME_DO_BOT, cookieVale, LIMITE_NOME_BYTES, binarioAgentBrowser, CACHES_DO_PERFIL, chaveDoBot, criarMotorAgentBrowser, type ExecutorProcesso, FalhaNavegador, identificacaoComJanela, lerAbas, SESSAO_IDENTIDADE, lerLeitura, lerResposta, nomeDaSessao, sessaoDoAgentBrowser, nomeDeArquivo, pastaDoBot, caminhoDoSocket, dirSocketPadrao, LIMITE_CAMINHO_SOCKET, prepararDirSocket, snapshotCercado, lerIdentidadeSnapshot, ORCAMENTO_SNAPSHOT_MS, PRAZO_PRINT_SNAPSHOT_MS, abaTravou, falhaJanelaAberta, janelaDaFalha } from "../../../src/adapters/navegador/motor-agent-browser.ts";
+import { criarMotorRemoto } from "../../../src/adapters/navegador/motor-remoto.ts";
 
 /**
  * O motor do agent-browser com um executor falso: o argv, o env limpo e o parse das saídas medidas em 2026-11-20
@@ -36,7 +37,7 @@ async function chegouOuPrazo(cond: () => boolean, ms = 200): Promise<void> {
   const fim = Date.now() + ms;
   while (!cond() && Date.now() < fim) await new Promise((r) => setTimeout(r, 5));
 }
-const motor = (dirSocket?: string | null) => criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: dirSocket === undefined ? null : dirSocket });
+const motor = (dirSocket?: string | null) => criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: dirSocket === undefined ? null : dirSocket });
 const s = { agenteId: A };
 
 beforeEach(async () => {
@@ -74,9 +75,51 @@ describe("argv e ambiente", () => {
     expect(Object.values(r.env).join("\n")).not.toContain(SEGREDO.toString("hex"));
   });
 
+  // XUM-66: o incógnito é outra sessão do agent-browser, sem o perfil guardado nem a chave dele; nunca o mesmo Chrome.
+  it("incógnito: sessão própria (-i), sem AGENT_BROWSER_PROFILE nem chave; o persistente segue com os dois", async () => {
+    const m = motor();
+    await m.abrir({ agenteId: A, perfil: "incognito" }, "https://example.com");
+    await m.abrir(s, "https://example.org");
+    const [inc, pers] = recebidos;
+    expect(sessaoDoAgentBrowser({ agenteId: A, perfil: "incognito" })).toBe(`${nomeDaSessao(A)}-i`);
+    expect(sessaoDoAgentBrowser({ agenteId: A })).toBe(nomeDaSessao(A));
+    expect(inc!.args).toEqual(["open", "https://example.com", "--session", `${nomeDaSessao(A)}-i`, "--json", "--no-webmcp"]);
+    expect(inc!.env.AGENT_BROWSER_SESSION).toBe(`${nomeDaSessao(A)}-i`);
+    expect(inc!.env).not.toHaveProperty("AGENT_BROWSER_PROFILE");
+    expect(inc!.env).not.toHaveProperty("AGENT_BROWSER_ENCRYPTION_KEY");
+    // Os arquivos que o bot baixa seguem na pasta dele; a contenção de rede vale igual.
+    expect(inc!.env.AGENT_BROWSER_DOWNLOAD_PATH).toBe(join(dados, pastaDoBot(A), "arquivos"));
+    expect(inc!.env.AGENT_BROWSER_ARGS).toContain("--proxy-server=http://127.0.0.1:");
+    expect(pers!.args).toContain(nomeDaSessao(A));
+    expect(pers!.env).toMatchObject({ AGENT_BROWSER_SESSION: nomeDaSessao(A), AGENT_BROWSER_PROFILE: join(dados, pastaDoBot(A), "perfil"), AGENT_BROWSER_ENCRYPTION_KEY: chaveDoBot(SEGREDO, A) });
+    // O nome do socket do incógnito ainda cabe no sun_path do Mac.
+    expect(caminhoDoSocket(dirSocketPadrao("darwin", 501)!, sessaoDoAgentBrowser({ agenteId: A, perfil: "incognito" })).length).toBeLessThanOrEqual(LIMITE_CAMINHO_SOCKET);
+  });
+
+  it("incógnito e persistente não se esperam na fila: são sessões diferentes", async () => {
+    let soltar!: () => void;
+    const preso = new Promise<void>((r) => { soltar = r; });
+    const vistos: string[] = [];
+    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, executor: async (p) => {
+      if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
+      vistos.push(p.args[p.args.indexOf("--session") + 1]!);
+      if (p.args.includes(nomeDaSessao(A))) await preso;
+      return { codigo: 0, saida: ok({ url: "https://example.com/", title: "x" }), erro: "", estourou: false };
+    } });
+    const persistente = m.abrir(s, "https://example.com");
+    await chegouOuPrazo(() => vistos.length === 1);
+    await m.abrir({ agenteId: A, perfil: "incognito" }, "https://example.org");
+    // O abrir incógnito terminou inteiro (com os comandos de espera da página) enquanto o persistente seguia preso.
+    expect(vistos[0]).toBe(nomeDaSessao(A));
+    expect(vistos.length).toBeGreaterThan(1);
+    expect(vistos.slice(1).every((v) => v === `${nomeDaSessao(A)}-i`)).toBe(true);
+    soltar();
+    await persistente;
+  });
+
   // 2026-11-22 (teste do dono): o IMDb devolvia 403 ao "HeadlessChrome"; o Chrome do bot se apresenta como ele mesmo com janela.
   it("sem a marca de automação e com a identificação que o próprio Chrome dá, sem o Headless (perguntada uma vez, à parte)", async () => {
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor });
     await m.abrir(s, "https://example.com");
     await m.abrir(s, "https://example.org");
     expect(identidades.map((a) => a[0])).toEqual(["eval", "close"]);
@@ -94,7 +137,7 @@ describe("argv e ambiente", () => {
 
   it("se a pergunta falha, segue com a identificação do agent-browser e só tira a marca de automação", async () => {
     const falha: ExecutorProcesso = async (p) => (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE)) ? { codigo: 1, saida: "", erro: "x", estourou: false } : executor(p));
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor: falha });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor: falha });
     await m.abrir(s, "https://example.com");
     expect(recebidos.at(-1)!.env).not.toHaveProperty("AGENT_BROWSER_USER_AGENT");
     expect(recebidos.at(-1)!.env.AGENT_BROWSER_ARGS!.startsWith(`${ARGS_CHROME_DO_BOT.join(",")},--proxy-server=http://127.0.0.1:`)).toBe(true);
@@ -141,7 +184,7 @@ describe("argv e ambiente", () => {
   it("QA-216: baixar/pdf com nome repetido não apaga o anterior; sem extensão, ela sai do conteúdo", async () => {
     // O executor falso faz o que o agent-browser faz: grava o conteúdo no caminho pedido (sem devolver o nome sugerido).
     const conteudos = [Buffer.from("%PDF-1.4 outubro"), Buffer.from("%PDF-1.4 novembro"), Buffer.from("%PDF-1.4 sem nome"), Buffer.from("texto puro")];
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       const caminho = p.args[0] === "download" ? p.args[2]! : p.args[1]!;
       if (p.args[0] === "download" || p.args[0] === "pdf") await writeFile(caminho, conteudos.shift() ?? Buffer.from("%PDF-1.4 pagina"));
@@ -165,7 +208,7 @@ describe("argv e ambiente", () => {
   });
 
   it("QA-216: download que falha não deixa o arquivo reservado na pasta", async () => {
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE)) ? { codigo: 0, saida: ok({}), erro: "", estourou: false } : { codigo: 1, saida: JSON.stringify({ success: false, data: null, error: "Element not found" }), erro: "", estourou: false }) });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE)) ? { codigo: 0, saida: ok({}), erro: "", estourou: false } : { codigo: 1, saida: JSON.stringify({ success: false, data: null, error: "Element not found" }), erro: "", estourou: false }) });
     await expect(m.baixar(s, "e9", "fatura.pdf")).rejects.toBeInstanceOf(FalhaNavegador);
     expect(await readdir(join(dados, pastaDoBot(A), "arquivos"))).toEqual([]);
   });
@@ -184,7 +227,7 @@ describe("upload seguro da pasta do bot (NOD-524)", () => {
     const arquivo = join(raizBots, "Linkedinho", "video-matchmaker", "final", "matchmaker-leapy.mp4");
     await mkdir(dirname(arquivo), { recursive: true });
     await writeFile(arquivo, "video");
-    const m = criarMotorAgentBrowser({ dados, raizBots, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, dirSocket: null });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, raizBots, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, dirSocket: null });
     const r = await m.enviarArquivo({ agenteId: A, pastaDoBot: "Linkedinho/video-matchmaker" }, "input[type=file]", [arquivo]);
     const upload = recebidos.find((x) => x.args[0] === "upload")!;
     expect(upload.args[1]).toBe("input[type=file]");
@@ -209,7 +252,7 @@ describe("upload seguro da pasta do bot (NOD-524)", () => {
     await mkdir(raiz, { recursive: true });
     await writeFile(fora, "video");
     if (_caso === "symlink") await symlink(fora, join(raiz, "atalho.mp4"));
-    const m = criarMotorAgentBrowser({ dados, raizBots, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, dirSocket: null });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, raizBots, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, dirSocket: null });
     const erro = await m.enviarArquivo({ agenteId: A, pastaDoBot: "Linkedinho/video-matchmaker" }, "input", [caminho(raizBots, fora)]).catch((e: unknown) => e);
     expect(erro).toMatchObject({ motivo: "recusado", detalhe: expect.stringContaining("Linkedinho/") });
     expect(String((erro as FalhaNavegador).detalhe)).not.toContain(dados);
@@ -260,10 +303,13 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     expect(recebidos[0]!.args.slice(0, 4)).toEqual(["snapshot", "-i", "-s", "main"]);
     await m.clicar(s, "e1");
     expect(recebidos[1]!.args.slice(0, 2)).toEqual(["click", "@e1"]);
+    // XUM-69: a operação depois de uma ação pergunta antes se há janela do site aberta; sem janela, segue.
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: false }) }));
     respostas.push(() => ({ codigo: null, saida: "", estourou: true }));
     await expect(m.esperar(s, { texto: "Pronto" })).rejects.toMatchObject({ motivo: "tempo_esgotado" });
-    expect(recebidos[2]!.args.slice(0, 3)).toEqual(["wait", "--text", "Pronto"]);
-    expect(recebidos[2]!.prazoMs).toBeLessThanOrEqual(15_000);
+    expect(recebidos[2]!.args.slice(0, 2)).toEqual(["dialog", "status"]);
+    expect(recebidos[3]!.args.slice(0, 3)).toEqual(["wait", "--text", "Pronto"]);
+    expect(recebidos[3]!.prazoMs).toBeLessThanOrEqual(15_000);
   });
 
   it("serializa comandos da mesma sessão e timeout de ação não autoriza repetição", async () => {
@@ -273,8 +319,10 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     let iniciouPrimeiro!: () => void;
     const primeiroIniciado = new Promise<void>((resolve) => { iniciouPrimeiro = resolve; });
     let numero = 0;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
+      // XUM-69: a pergunta de janela aberta entre as operações não é um dos cliques contados aqui.
+      if (p.args[0] === "dialog") return { codigo: 0, saida: ok({ hasDialog: false }), erro: "", estourou: false };
       iniciados.push(p.args[0]!);
       numero++;
       if (numero === 1) { iniciouPrimeiro(); await primeiro; }
@@ -301,7 +349,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     const primeiro = new Promise<void>((resolve) => { liberarPrimeiro = resolve; });
     let iniciouPrimeiro!: () => void;
     const primeiroIniciado = new Promise<void>((resolve) => { iniciouPrimeiro = resolve; });
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       prazos.push(p.prazoMs);
       iniciouPrimeiro();
@@ -321,6 +369,26 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     expect(prazos[0]).toBeLessThanOrEqual(100);
   });
 
+  // QA XUM-70 (mutante): o motor do servidor é quem liga o observador da fila; sem ele, a espera de uma operação atrás da
+  // outra nunca chegava à telemetria (o app real mostra os eventos `fila`).
+  it("QA: com aoFila, cada operação conta a espera na fila da sessão com o id do bot e quantas estavam na frente", async () => {
+    const vistas: [string, number][] = [];
+    let soltar!: () => void;
+    const segura = new Promise<void>((r) => { soltar = r; });
+    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, aoFila: (rotulo, _ms, aFrente) => { vistas.push([rotulo, aFrente]); },
+      executor: async (p) => {
+        if (!p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE)) && p.args[0] === "click") await segura;
+        return { codigo: 0, saida: ok({}), erro: "", estourou: false };
+      },
+    });
+    const primeiro = m.clicar(s, "e1");
+    const segundo = m.clicar(s, "e2");
+    await chegouOuPrazo(() => vistas.length >= 1);
+    soltar();
+    await Promise.allSettled([primeiro, segundo]);
+    expect(vistas).toEqual([[A, 0], [A, 1]]);
+  });
+
   it("a fila é por operação inteira: um clique não entra entre o foco e o insertText do cofre; outra sessão não espera", async () => {
     const B = "00000000-0000-4000-8000-00000000000b";
     const eventos: string[] = [];
@@ -328,7 +396,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     const foco = new Promise<void>((r) => { soltarFoco = r; });
     let focou!: () => void;
     const focando = new Promise<void>((r) => { focou = r; });
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null,
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null,
       executor: async (p) => {
         if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
         if (p.args.includes(nomeDaSessao(A))) eventos.push(p.args.slice(0, 2).join(" "));
@@ -355,7 +423,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     let comecou!: () => void;
     const comecando = new Promise<void>((r) => { comecou = r; });
     let segurou = false;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       const daSessao = p.args.includes(nomeDaSessao(A)) ? "A" : "B";
       const sem = p.args.slice(0, p.args.indexOf("--session"));
@@ -386,7 +454,8 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     await chegouOuPrazo(() => eventos.includes("A: click @e2"));
     soltar();
     await Promise.all([mouse, clique]);
-    expect(eventos).toEqual(["A: mouse move 10 20", "A: mouse down left", "A: mouse up left", "A: click @e2"]);
+    // XUM-69: a pergunta de janela aberta vem entre as operações, nunca no meio dos passos de uma.
+    expect(eventos).toEqual(["A: mouse move 10 20", "A: mouse down left", "A: mouse up left", "A: dialog status", "A: click @e2"]);
   });
 
   it("outro bot não espera um comando em voo do primeiro: bots diferentes rodam em paralelo", async () => {
@@ -405,7 +474,13 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
 
   it("timeout de navegar, preencher, procurar, enviar arquivo e avaliar é efeito desconhecido; o de leitura (até por eval) segue tempo esgotado", async () => {
     const m = motor();
-    const estoura = () => respostas.push(() => ({ codigo: null, saida: "", estourou: true }));
+    // XUM-69 (revisão): depois de um prazo estourado, a operação seguinte pergunta antes se há janela do site aberta.
+    let primeiro = true;
+    const estoura = () => {
+      if (!primeiro) respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: false }) }));
+      primeiro = false;
+      respostas.push(() => ({ codigo: null, saida: "", estourou: true }));
+    };
     const acoes: [string, () => Promise<unknown>][] = [
       ["abrir", () => m.abrir(s, "https://example.com")],
       ["preencher", () => m.preencher(s, "e1", "x")],
@@ -438,6 +513,8 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     const timeout = () => respostas.push(() => ({ codigo: 1, saida: JSON.stringify({ success: false, data: null, error: "Timeout 25000ms exceeded" }) }));
     timeout();
     await expect(m.clicar(s, "e1")).rejects.toMatchObject({ motivo: "efeito_desconhecido" });
+    // XUM-69 (revisão): o clique que estourou pode ter aberto uma janela; a operação seguinte pergunta antes.
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: false }) }));
     timeout();
     await expect(m.ler(s)).rejects.toMatchObject({ motivo: "tempo_esgotado" });
   });
@@ -446,7 +523,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     let agora = 1_000;
     const prazoEm = agora + 1_000;
     const feitos: string[] = [];
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       feitos.push(p.args.slice(0, 2).join(" "));
       if (p.args[1] === "down") agora = prazoEm;
@@ -459,7 +536,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
   it("na máquina, o download que gasta o prazo inteiro ainda fecha o Chrome do bot: a limpeza não obedece ao prazo da ação (QA-207)", async () => {
     let agora = 1_000;
     const prazoEm = agora + 60_000;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       recebidos.push(p);
       if (p.args[0] === "download") { agora = prazoEm; return { codigo: null, saida: "", erro: "", estourou: true }; }
@@ -473,7 +550,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     let agora = 1_000;
     const prazoEm = agora + 30_000;
     let ligado = false;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora,
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora,
       executor: async (p) => {
         if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
         recebidos.push(p);
@@ -513,7 +590,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
 
   it("print lê o JPEG que o agent-browser gravou e apaga o arquivo", async () => {
     // O executor falso faz o que o agent-browser faz: grava o arquivo no caminho pedido e devolve `data.path`.
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => { if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false }; recebidos.push(p); await writeFile(p.args[1]!, Buffer.from([0xff, 0xd8, 0xff])); return { codigo: 0, saida: ok({ path: p.args[1] }), erro: "", estourou: false }; } });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => { if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false }; recebidos.push(p); await writeFile(p.args[1]!, Buffer.from([0xff, 0xd8, 0xff])); return { codigo: 0, saida: ok({ path: p.args[1] }), erro: "", estourou: false }; } });
     expect(await m.print(s)).toEqual({ jpeg: Buffer.from([0xff, 0xd8, 0xff]).toString("base64") });
     expect(recebidos.at(-1)!.args[0]).toBe("screenshot");
     expect(await readdir(join(dados, pastaDoBot(A), "prints"))).toEqual([]);
@@ -524,7 +601,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
     let arvores = 0;
     let prints = 0;
     let dialogos = 0;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       recebidos.push(p);
       if (p.args[0] === "eval") {
@@ -561,7 +638,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
 
   /** Um Chrome falso para o snapshot: `pagina()` diz em que documento ele está agora; `falhar` derruba um comando. */
   function motorDoSnapshot(pagina: () => string, falhar: (cmd: string) => string | null = () => null) {
-    return criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
+    return criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       recebidos.push(p);
       const cmd = p.args[0]!;
@@ -601,7 +678,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
   });
 
   it("snapshot: confirm aberto (trava árvore, eval e print) vira a frase com a janela e o caminho, sem tocar a página", async () => {
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       recebidos.push(p);
       if (p.args[0] === "dialog") return { codigo: 0, saida: ok({ hasDialog: true, type: "confirm", message: "Apagar o pedido?" }), erro: "", estourou: false };
@@ -675,7 +752,7 @@ describe("parse das saídas (medidas em 2026-11-20)", () => {
   });
 
   it("sem binário, o motor responde indisponível sem rodar nada", async () => {
-    const sem = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "", executor });
+    const sem = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "", executor });
     await expect(sem.ler(s)).rejects.toMatchObject({ motivo: "indisponivel" });
     expect(recebidos).toEqual([]);
     expect(sem.lugar).toEqual({ tipo: "nod" });
@@ -776,7 +853,7 @@ describe("baixar: o download direto quando o do agent-browser falha (QA do naveg
       pedidos.push({ url, cookie: new Headers(init?.headers).get("cookie") });
       return new Response(Buffer.from("%PDF-1.4 teste"), { status: 200, headers: { "content-length": "14" } });
     }) as typeof fetch;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: null, buscar });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: null, buscar });
     const r = await m.baixar(s, "@e5", "relatorio.pdf");
     expect(r).toMatchObject({ nome: "relatorio.pdf", bytes: 14, recurso: { nome: "relatorio.pdf", mime: "application/pdf", bytes: 14 } });
     expect(pedidos).toEqual([{ url: "https://www.exemplo.com.br/docs/relatorio.pdf", cookie: "sessao=abc" }]);
@@ -786,7 +863,7 @@ describe("baixar: o download direto quando o do agent-browser falha (QA do naveg
   it("redirecionamento para a rede de dentro é recusado; alvo inválido não cai no download direto", async () => {
     respostas.push(falha("Download was canceled"), respondeA, respondeA);
     const buscar = (async () => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest" } })) as typeof fetch;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: null, buscar });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: null, buscar });
     await expect(m.baixar(s, "@e5", "x.pdf")).rejects.toMatchObject({ motivo: "acao_falhou", detalhe: expect.stringMatching(/endereço que o navegador do bot não abre/) });
     respostas.push(falha("Unknown ref: e99"));
     await expect(m.baixar(s, "@e99", "x.pdf")).rejects.toMatchObject({ motivo: "alvo_invalido" });
@@ -804,7 +881,7 @@ describe("baixar: o download direto quando o do agent-browser falha (QA do naveg
       },
     });
     const buscar = (async () => new Response(corpo, { status: 200 })) as typeof fetch;
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: null, buscar });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso", executor, chrome: "/chrome", dirSocket: null, buscar });
     await expect(m.baixar(s, "@e5", "grande.pdf")).rejects.toMatchObject({ motivo: "acao_falhou", detalhe: expect.stringMatching(/200 MB/) });
     // Na main o `arrayBuffer()` lia o GB inteiro antes de olhar o tamanho.
     expect(lidos).toBeLessThanOrEqual(202 * MB);
@@ -865,7 +942,7 @@ describe("contenção de rede do Chrome do bot", () => {
     let criadas = 0;
     const exec: ExecutorProcesso = async (p) => { recebidosRede.push(p.env.AGENT_BROWSER_ARGS ?? ""); return { codigo: 0, saida: JSON.stringify({ success: true, data: { url: "https://example.com/", title: "x" }, error: null }), erro: "", estourou: false }; };
     const recebidosRede: string[] = [];
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: exec, dirSocket: null, rede: async () => { criadas++; return { argsChrome: ["--proxy-server=http://127.0.0.1:4999", "--proxy-bypass-list=<-loopback>"] }; } });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: exec, dirSocket: null, rede: async () => { criadas++; return { argsChrome: ["--proxy-server=http://127.0.0.1:4999", "--proxy-bypass-list=<-loopback>"] }; } });
     await m.abrir({ agenteId: "00000000-0000-4000-8000-0000000000a1" }, "https://example.com");
     await m.abrir({ agenteId: "00000000-0000-4000-8000-0000000000a2" }, "https://example.com");
     expect(criadas).toBe(1);
@@ -877,11 +954,247 @@ describe("contenção de rede do Chrome do bot", () => {
     let tentativas = 0;
     const chamados: string[][] = [];
     const exec: ExecutorProcesso = async (p) => { chamados.push([...p.args]); return { codigo: 0, saida: JSON.stringify({ success: true, data: {}, error: null }), erro: "", estourou: false }; };
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", executor: exec, dirSocket: null, rede: async () => { tentativas++; throw new Error("EADDRINUSE"); } });
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", executor: exec, dirSocket: null, rede: async () => { tentativas++; throw new Error("EADDRINUSE"); } });
     const s1 = { agenteId: "00000000-0000-4000-8000-0000000000a3" };
     await expect(m.abrir(s1, "https://example.com")).rejects.toMatchObject({ motivo: "indisponivel" });
     await expect(m.abrir(s1, "https://example.com")).rejects.toBeInstanceOf(FalhaNavegador);
     expect(chamados).toEqual([]);
     expect(tentativas).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("XUM-69: janela do site aberta e aba travada (medido no Chromium real)", () => {
+  it("depois de uma ação, a operação seguinte pergunta se abriu janela e, aberta, falha na hora com a frase que o portão reconhece", async () => {
+    const m = motor();
+    await m.clicar(s, "@e1");
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: true, type: "confirm", message: "Continuar mesmo?" }) }));
+    const e = await m.avaliar(s, "1").catch((x: unknown) => x);
+    expect(janelaDaFalha(e)).toEqual({ tipo: "confirm", mensagem: "Continuar mesmo?", textoPadrao: null });
+    // O eval preso não chegou ao agent-browser (antes: 30 s de espera e "ok").
+    expect(recebidos.map((r) => r.args.slice(0, 2).join(" "))).toEqual(["click @e1", "dialog status"]);
+    // A janela continua marcada até a resposta; responder não pergunta antes.
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: true, type: "confirm", message: "Continuar mesmo?" }) }));
+    await expect(m.avaliar(s, "1")).rejects.toMatchObject({ motivo: "acao_falhou" });
+    await m.dialogo(s, false);
+    await m.avaliar(s, "1");
+    // Respondida, a página volta a rodar JS (e pode abrir outra): a operação seguinte pergunta de novo.
+    expect(recebidos.map((r) => r.args.slice(0, 2).join(" ")).slice(-4)).toEqual(["dialog status", "dialog dismiss", "dialog status", "eval -b"]);
+  });
+
+  it("revisão: a janela que abre logo depois de responder a outra (confirm em cadeia) é vista na hora", async () => {
+    const m = motor();
+    await m.clicar(s, "@e1");
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: true, type: "confirm", message: "Apagar?" }) }));
+    await expect(m.avaliar(s, "1")).rejects.toMatchObject({ motivo: "acao_falhou" });
+    await m.dialogo(s, true);
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: true, type: "confirm", message: "Tem certeza mesmo?" }) }));
+    const e = await m.avaliar(s, "1").catch((x: unknown) => x);
+    expect(janelaDaFalha(e)).toMatchObject({ tipo: "confirm", mensagem: "Tem certeza mesmo?" });
+  });
+
+  it("revisão: o comando que estoura o prazo (o eval do bot que clicou num botão com confirm) também marca: a operação seguinte pergunta antes", async () => {
+    const m = motor();
+    respostas.push(() => ({ codigo: null, saida: "", estourou: true }));
+    await expect(m.avaliar(s, "document.querySelector('#apagar').click()")).rejects.toMatchObject({ motivo: "efeito_desconhecido" });
+    respostas.push(() => ({ codigo: 0, saida: ok({ hasDialog: true, type: "confirm", message: "Apagar?" }) }));
+    const e = await m.clicar(s, "@e1").catch((x: unknown) => x);
+    expect(janelaDaFalha(e)).toMatchObject({ tipo: "confirm", mensagem: "Apagar?" });
+    // O clique não chegou ao agent-browser: com a janela aberta ele esperaria o prazo inteiro.
+    expect(recebidos.map((r) => r.args.slice(0, 2).join(" "))).toEqual(["eval -b", "dialog status"]);
+  });
+
+  it("sem janela a marca sai: só a primeira operação depois da ação pergunta; leitura e eval não marcam", async () => {
+    const m = motor();
+    await m.avaliar(s, "1");
+    await m.texto(s, "#x");
+    await m.clicar(s, "@e1");
+    await m.texto(s, "#x");
+    await m.texto(s, "#x");
+    expect(recebidos.map((r) => r.args[0])).toEqual(["eval", "get", "click", "dialog", "get", "get"]);
+  });
+
+  it("a frase da janela atravessa a ponte só pelo texto (o app da máquina não manda campos a mais)", () => {
+    const daMaquina = new FalhaNavegador("acao_falhou", falhaJanelaAberta({ tipo: "prompt", mensagem: 'Seu nome (ou "apelido")?', textoPadrao: null }).detalhe);
+    expect(janelaDaFalha(daMaquina)).toMatchObject({ tipo: "prompt", mensagem: 'Seu nome (ou "apelido")?' });
+    expect(janelaDaFalha(new FalhaNavegador("acao_falhou", "Unknown ref: e9"))).toBeNull();
+    expect(janelaDaFalha(new FalhaNavegador("alvo_invalido", falhaJanelaAberta({ tipo: "confirm", mensagem: "x", textoPadrao: null }).detalhe))).toBeNull();
+  });
+
+  it("as frases do agent-browser para a aba cujo processo caiu viram aba travada; as outras não", () => {
+    expect(abaTravou(new FalhaNavegador("acao_falhou", "Cannot switch to tab t2: tab is not responding and did not recover after activation"))).toBe(true);
+    expect(abaTravou(new FalhaNavegador("acao_falhou", "Target crashed"))).toBe(true);
+    expect(abaTravou(new FalhaNavegador("acao_falhou", "Element '@e7' is covered by <button#capa>"))).toBe(false);
+    expect(abaTravou(new Error("tab is not responding"))).toBe(false);
+  });
+
+  it("o motor da máquina respeita o prazo absoluto da sessão (a sonda curta antes do clique)", async () => {
+    const prazos: number[] = [];
+    const remoto = criarMotorRemoto({
+      canal: { enviar: async (_e: unknown, _m: unknown, _p: unknown, prazoMs: number) => { prazos.push(prazoMs); return { id: "x", ok: true, valor: null }; }, ligadas: () => [] } as unknown as Parameters<typeof criarMotorRemoto>[0]["canal"],
+      escopo: { tenantId: "t", pessoaId: "p" },
+      maquinaId: "m",
+      lugar: { tipo: "maquina", maquinaId: "m", nome: "Linux" },
+    });
+    await remoto.avaliar({ ...s, prazoEm: Date.now() + 8_000 }, "1");
+    await remoto.avaliar(s, "1");
+    expect(prazos[0]).toBeGreaterThan(7_000);
+    expect(prazos[0]).toBeLessThanOrEqual(8_000);
+    expect(prazos[1]).toBe(30_000);
+  });
+
+  it("revisão: no motor da máquina, o prazo que venceu na fila não vai à máquina e diz que nada foi executado", async () => {
+    const prazos: number[] = [];
+    const remoto = criarMotorRemoto({
+      canal: { enviar: async (_e: unknown, _m: unknown, _p: unknown, prazoMs: number) => { prazos.push(prazoMs); return { id: "x", ok: true, valor: null }; }, ligadas: () => [] } as unknown as Parameters<typeof criarMotorRemoto>[0]["canal"],
+      escopo: { tenantId: "t", pessoaId: "p" },
+      maquinaId: "m",
+      lugar: { tipo: "maquina", maquinaId: "m", nome: "Linux" },
+    });
+    await expect(remoto.avaliar({ ...s, prazoEm: Date.now() - 1 }, "1")).rejects.toMatchObject({ motivo: "tempo_esgotado", detalhe: expect.stringMatching(/nada foi executado/) });
+    expect(prazos).toEqual([]);
+  });
+});
+
+describe("XUM-67: recursos, congelar e descarregar pelo CDP do perfil", () => {
+  it("vão ao CDP do perfil do próprio bot, sem rodar comando do agent-browser", async () => {
+    const perfis: string[] = [];
+    const feitos: string[] = [];
+    let comandos = 0;
+    const m = criarMotorAgentBrowser({
+      dados, segredo: SEGREDO, binario: "/bin/agent-browser-falso",
+      executor: async () => { comandos++; return { codigo: 0, saida: ok({}), erro: "", estourou: false }; },
+      cdp: (perfil) => {
+        perfis.push(perfil);
+        return {
+          recursos: async () => ({ cpuSeg: 3, memoriaBytes: 10, alvos: [] }),
+          ciclo: async (alvo, estado) => { feitos.push(`${estado}:${alvo}`); return true; },
+          descarregar: async (alvo) => { feitos.push(`blank:${alvo}`); return true; },
+        };
+      },
+    });
+    const s = { agenteId: "11111111-1111-4111-8111-111111111111" };
+    expect(await m.recursos!(s)).toEqual({ cpuSeg: 3, memoriaBytes: 10, alvos: [] });
+    expect(await m.congelarAba!(s, "T2", true)).toBe(true);
+    expect(await m.congelarAba!(s, "T2", false)).toBe(true);
+    expect(await m.descarregarAba!(s, "T3")).toBe(true);
+    expect(feitos).toEqual(["frozen:T2", "active:T2", "blank:T3"]);
+    expect(new Set(perfis)).toEqual(new Set([join(dados, pastaDoBot(s.agenteId), "perfil")]));
+    expect(comandos).toBe(0);
+  });
+});
+
+describe("XUM-64: a ação volta com a página assentada", () => {
+  /** Um agent-browser falso que responde pela forma do comando: o eval da quietude, a rede do CDP e o diálogo. */
+  function falso(o: { rede?: () => unknown[]; evalFalha?: boolean; dialogo?: boolean } = {}) {
+    const cmds: string[] = [];
+    const exec: ExecutorProcesso = async (p) => {
+      if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({ result: UA_SEM_JANELA }), erro: "", estourou: false };
+      const fim = p.args.indexOf("--session");
+      const a = p.args.slice(0, fim);
+      let nome = a.join(" ");
+      if (a[0] === "eval") {
+        const js = Buffer.from(a[2] ?? "", "base64").toString("utf8");
+        nome = js.includes("if (true) { if (q)") ? "quietude:desligar" : js.includes("if (true) q.ultima") ? "quietude:iniciar" : js.includes("nod.quietude") ? "quietude:ler" : "eval";
+        cmds.push(nome);
+        if (o.evalFalha && nome.startsWith("quietude:")) return { codigo: 1, saida: JSON.stringify({ success: false, data: null, error: "Unknown command" }), erro: "", estourou: false };
+        if (nome === "quietude:desligar") return { codigo: 0, saida: ok({ result: true }), erro: "", estourou: false };
+        return { codigo: 0, saida: ok({ result: { documento: "1.5", pronto: "complete", quietoMs: 900, agora: 10, terminados: [] } }), erro: "", estourou: false };
+      }
+      cmds.push(nome);
+      if (nome === "network requests") return { codigo: 0, saida: ok({ requests: o.rede?.() ?? [] }), erro: "", estourou: false };
+      if (nome === "dialog status") return { codigo: 0, saida: ok({ hasDialog: o.dialogo === true }), erro: "", estourou: false };
+      return { codigo: 0, saida: ok({}), erro: "", estourou: false };
+    };
+    return { exec, cmds };
+  }
+  const comQuietude = (exec: ExecutorProcesso, agora?: () => number) => criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, executor: exec, ...(agora ? { agora } : {}) });
+
+  it("clicar: linha de base, o clique, o diálogo, duas leituras quietas e o observador desligado; volta estável", async () => {
+    const f = falso();
+    const a = await comQuietude(f.exec).clicar(s, "@e3");
+    expect(a).toMatchObject({ estavel: true });
+    expect(f.cmds).toEqual(["quietude:iniciar", "network requests", "click @e3", "dialog status", "quietude:ler", "network requests", "quietude:ler", "network requests", "network requests --clear", "quietude:desligar"]);
+  });
+
+  it("as leituras da quietude são leitura: timeout nelas não vira efeito desconhecido do clique", async () => {
+    let n = 0;
+    const exec: ExecutorProcesso = async (p) => {
+      if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
+      n++;
+      if (p.args[0] === "click") return { codigo: 0, saida: ok({}), erro: "", estourou: false };
+      // Tudo da quietude estoura (um diálogo travou o eval): o clique já aconteceu e volta sem erro.
+      return { codigo: null, saida: "", erro: "", estourou: true };
+    };
+    await expect(comQuietude(exec).clicar(s, "@e3")).resolves.toBeUndefined();
+    expect(n).toBe(2);
+  });
+
+  it("agent-browser que não sabe medir (o eval da base falha): o clique roda e volta sem assentamento, sem laço", async () => {
+    const f = falso({ evalFalha: true });
+    expect(await comQuietude(f.exec).clicar(s, "@e3")).toBeUndefined();
+    expect(f.cmds).toEqual(["quietude:iniciar", "click @e3"]);
+  });
+
+  it("na máquina, o teto respeita o prazo da fila: com 2,5 s restantes a requisição aberta não passa do prazo", async () => {
+    let agora = 1_000_000;
+    const pendente = [{ requestId: "n", url: "https://loja.exemplo.com/api", resourceType: "Fetch", timestamp: 1 }];
+    let base = true;
+    const f = falso({ rede: () => (base ? [] : pendente) });
+    const m = comQuietude(async (p) => { const r = await f.exec(p); if (p.args[0] === "click") base = false; agora += 100; return r; }, () => agora);
+    const prazoEm = agora + 2_500;
+    const a = await m.clicar({ ...s, prazoEm }, "@e3");
+    expect(a).toMatchObject({ estavel: false, motivo: "rede", pendentes: 1 });
+    expect(agora).toBeLessThanOrEqual(prazoEm);
+  });
+
+  it("revisão: esperar sem argumentos com um alert/confirm aberto (o eval falha) diz diálogo, não sem medida", async () => {
+    const f = falso({ evalFalha: true, dialogo: true });
+    expect(await comQuietude(f.exec).esperar(s, {})).toEqual({ estavel: false, ms: 0, motivo: "dialogo" });
+    expect(await comQuietude(falso({ evalFalha: true }).exec).esperar(s, {})).toEqual({ estavel: false, ms: 0, motivo: "sem_sinal" });
+  });
+
+  it("revisão: cada leitura da quietude leva só o que sobra do teto, não os 3 s inteiros do comando", async () => {
+    let agora = 1_000_000;
+    let base = true;
+    const prazos: number[] = [];
+    const f = falso({ rede: () => (base ? [] : [{ requestId: "n", url: "https://loja.exemplo.com/api", resourceType: "Fetch", timestamp: 1 }]) });
+    const m = comQuietude(async (p) => {
+      const r = await f.exec(p);
+      if (p.args[0] === "click") base = false;
+      if (f.cmds[f.cmds.length - 1] === "quietude:ler") prazos.push(p.prazoMs);
+      agora += 400;
+      return r;
+    }, () => agora);
+    expect(await m.clicar(s, "@e3")).toMatchObject({ estavel: false, motivo: "rede" });
+    expect(Math.max(...prazos)).toBeLessThanOrEqual(3_000);
+    expect(prazos[prazos.length - 1]).toBeLessThan(3_000);
+  });
+
+  it("esperar sem argumentos mede a página sem limpar a rede; com ms, segue o wait de tempo; mover o ponteiro não espera", async () => {
+    const f = falso();
+    const m = comQuietude(f.exec);
+    expect(await m.esperar(s, {})).toMatchObject({ estavel: true });
+    // A base do esperar não limpa (o que já estava no ar conta); só a página assentada limpa, no fim.
+    expect(f.cmds.indexOf("network requests --clear")).toBe(f.cmds.length - 2);
+    expect(f.cmds.filter((c) => c === "click @e3")).toEqual([]);
+    f.cmds.length = 0;
+    expect(await m.esperar(s, { ms: 300 })).toBeUndefined();
+    expect(f.cmds).toEqual(["wait 300"]);
+    f.cmds.length = 0;
+    expect(await m.mouse(s, { acao: "mover", x: 1, y: 2 })).toBeUndefined();
+    expect(f.cmds).toEqual(["mouse move 1 2"]);
+  });
+
+  it("diálogo aberto depois do clique: volta na hora com o motivo, sem ler a página", async () => {
+    const f = falso({ dialogo: true });
+    expect(await comQuietude(f.exec).clicar(s, "@e3")).toMatchObject({ estavel: false, motivo: "dialogo" });
+    expect(f.cmds.filter((c) => c === "quietude:ler")).toEqual([]);
+  });
+
+  it("abrir volta com o assentamento e lê o título depois de assentar quando o open veio sem", async () => {
+    const f = falso();
+    const exec: ExecutorProcesso = async (p) => (p.args[0] === "get" && p.args[1] === "title" ? { codigo: 0, saida: ok({ title: "Filmes de 2024" }), erro: "", estourou: false } : f.exec(p));
+    const r = await comQuietude(exec).abrir(s, "https://www.imdb.com/");
+    expect(r).toMatchObject({ titulo: "Filmes de 2024", assentamento: { estavel: true } });
   });
 });
