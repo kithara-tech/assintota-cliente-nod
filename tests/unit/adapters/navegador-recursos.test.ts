@@ -132,7 +132,7 @@ describe("motor: download e PDF viram recurso", () => {
     let prendeu!: () => void;
     const clicando = new Promise<void>((r) => { prendeu = r; });
     const vistos: string[] = [];
-    const m = criarMotorAgentBrowser({ dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
+    const m = criarMotorAgentBrowser({ quietude: false, dados, segredo: SEGREDO, binario: "/bin/x", dirSocket: null, agora: () => agora, executor: async (p) => {
       if (p.args.includes(nomeDaSessao(SESSAO_IDENTIDADE))) return { codigo: 0, saida: ok({}), erro: "", estourou: false };
       vistos.push(p.args[0]!);
       if (p.args[0] === "click") { prendeu(); await preso; }
@@ -154,7 +154,8 @@ describe("motor: download e PDF viram recurso", () => {
     await clique;
     expect((await leitura).sha256).toBe(sha("%PDF-1.4 base"));
     await Promise.all(outras);
-    expect(vistos).toEqual(["click", "download", "pdf", "upload"]);
+    // XUM-69: a operação seguinte ao clique pergunta uma vez se ele abriu uma janela do site (`dialog status`).
+    expect(vistos).toEqual(["click", "dialog", "download", "pdf", "upload"]);
   });
 
   it("o arquivo trocado no disco depois do download não sai (tamanho diferente do manifesto)", async () => {
