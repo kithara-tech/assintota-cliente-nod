@@ -62,6 +62,7 @@ import { JANELA_USADAS_MS, type ConfigAppsSobDemanda } from "../contracts/catalo
 import type { AcessoPedido } from "../contracts/acesso.ts";
 import { dadosDoResumo, TURNOS_DO_RESUMO } from "./resumo-do-recomeco.ts";
 import { log } from "../obs/log.ts";
+import { appPermitidoNoWorkspace, podeCriarOuCompartilharBot, podeEnviarProativa } from "../domain/workspace-seguranca.ts";
 import { ACHADAS_POR_BUSCA, consultaDoTurno, escolherMemoriasDoTurno, memoriaCabeInteira } from "../domain/recall-memoria.ts";
 
 export type EntradaEmitirPlano = {
@@ -181,15 +182,17 @@ export const emitirPlanoTurno: CasoDeUso<EntradaEmitirPlano, PlanoTurno> = async
   const agente = await deps.repos.agentes.buscar(turno.agenteId);
   if (!agente) throw new ErroDeDominio("nao_encontrado", { cause: "agente" });
   const conversa = await deps.repos.conversas.buscar(turno.conversaId);
-  const [memorias, concessoes, guardados, pessoa, visiveis, permissoes] = await Promise.all([
+  const [memorias, concessoes, guardados, pessoa, visiveis, permissoes, seguranca, papelNoWs] = await Promise.all([
     deps.repos.memorias.listarDoAgente(agente.id),
     deps.repos.concessoes.doAgente(agente.id),
     deps.repos.conectores.listar(),
     deps.repos.pessoas.buscar(deps.escopo.pessoaId),
     deps.repos.agentes.listar(),
     deps.repos.permissoesPermanentes.ativasDoAgente(agente.id),
+    deps.repos.segurancaWorkspace.buscar(),
+    deps.repos.segurancaWorkspace.papelAtual(),
   ]);
-  const conectores = guardados.map(conectorPublico);
+  const conectores = guardados.filter((c) => appPermitidoNoWorkspace(c.slug, seguranca)).map(conectorPublico);
   // ADR-200 (D8): a conversa é uma thread do Slack? Então quem pediu não é a dona (o plano aplica PERFIL_TURNO_SLACK).
   const doSlack = (await deps.repos.slack.threadDaConversa(turno.conversaId)) !== null;
 
@@ -572,7 +575,8 @@ export const emitirPlanoTurno: CasoDeUso<EntradaEmitirPlano, PlanoTurno> = async
       return slug ? [`${slug}__${p.capacidade}`] : [];
     }),
     semFerramentasDoNod: input.semFerramentasDoNod === true,
-    semCriarBots: input.semCriarBots === true,
+    semCriarBots: input.semCriarBots === true || (seguranca.criacaoBots !== "todos" && !podeCriarOuCompartilharBot(papelNoWs, seguranca.criacaoBots)),
+    semProativas: !podeEnviarProativa(seguranca),
     contas: input.contas === true,
     onboardingTexto: input.onboardingTexto === true,
     workspaces: input.workspaces === true,

@@ -13,6 +13,7 @@ export function classificarNegacao(motivo: MotivoNegacao, _agora: number, contex
     case "capacidade_desligada":
     case "teto_canal":
     case "fora_do_catalogo":
+    case "app_bloqueado_workspace":
     case "plano_ausente":
     case "plano_expirado":
     case "catalogo_vazio":

@@ -75,7 +75,7 @@ describe("a página do convite (251 J4, J5)", () => {
 
 describe("a página na tela", () => {
   afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
-  const montar = (o: { previa?: PreviaConviteDto; aceitar?: () => Promise<{ trocaApp: string | null }>; automatico?: boolean } = {}) => {
+  const montar = (o: { previa?: PreviaConviteDto; aceitar?: () => Promise<({ trocaApp: string | null; pendente?: false }) | { pendente: true; mensagem: string }>; automatico?: boolean } = {}) => {
     const aceitar = vi.fn(o.aceitar ?? (async () => ({ trocaApp: null })));
     const depois = vi.fn(async () => true);
     guardarConvite(localStorage, TOKEN, !!o.automatico);
@@ -97,6 +97,28 @@ describe("a página na tela", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-wsc="aceitar"]')).not.toBeNull());
     document.querySelector<HTMLElement>('[data-wsc="aceitar"]')!.click();
     await vi.waitFor(() => expect(document.querySelector("#wsc-titulo")?.textContent).toBe("Este convite é para outro e-mail"));
+  });
+  it("ADA-319: link com aprovação devolve pendente: true e mantém o usuário sem trocar de workspace", async () => {
+    const { depois } = montar({ aceitar: async () => ({ pendente: true, mensagem: "Seu pedido para entrar no Leapy está aguardando aprovação." }) });
+    await vi.waitFor(() => expect(document.querySelector('[data-wsc="aceitar"]')).not.toBeNull());
+    document.querySelector<HTMLElement>('[data-wsc="aceitar"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector("#wsc-titulo")?.textContent).toBe("Pedido enviado para aprovação"));
+    expect(document.body.textContent).toContain("aguardando aprovação");
+    expect(depois).not.toHaveBeenCalled();
+  });
+  it("ADA-319: domínio não permitido mostra a mensagem específica sem confundir com outro e-mail", async () => {
+    montar({
+      aceitar: async () => {
+        throw Object.assign(
+          new ErroApi(403, "nao_permitido", "Só e-mails @leapy.test podem entrar no Leapy."),
+          { motivo: "dominio_nao_permitido" },
+        );
+      },
+    });
+    await vi.waitFor(() => expect(document.querySelector('[data-wsc="aceitar"]')).not.toBeNull());
+    document.querySelector<HTMLElement>('[data-wsc="aceitar"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe("Só e-mails @leapy.test podem entrar no Leapy."));
+    expect(document.querySelector("#wsc-titulo")?.textContent).not.toBe("Este convite é para outro e-mail");
   });
   it("Agora não fecha e esquece o convite", async () => {
     montar();

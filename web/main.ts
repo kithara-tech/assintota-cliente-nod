@@ -116,6 +116,7 @@ import { criarSeletorNaTela } from "./lib/seletor-workspace-na-tela.ts";
 import { criarTelaPessoas } from "./lib/pessoas-workspace.ts";
 import { barraNaJanela, modoDaJanela } from "./lib/barra-do-workspace.ts";
 import { renderPessoas, renderWorkspace } from "./telas/config-pessoas.ts";
+import { renderSeguranca } from "./telas/config-seguranca.ts";
 import { htmlTopoDoWorkspace, htmlVoltarParaContas } from "./telas/seletor-workspace.ts";
 import { lerSituacaoDosConvites } from "./telas/aviso-workspace.ts";
 import { abrirPaginaDoConvite, conviteGuardado, guardarConvite, tokenDoCaminho } from "./lib/convite-na-tela.ts";
@@ -487,11 +488,11 @@ function extrasDoDs(): { balaoCor: boolean; sons: ReturnType<typeof lerSons>; bu
 }
 /** O que as Configurações ganharam na frente nova: o visual (ADR-167), Aprovações (ADR-166) e o Mac (ADR-173). Num só
  * extra para o render() de Seu espaço caber na guarda da NOD-370. */
-function extrasDasConfiguracoes(): ReturnType<typeof extrasDoDs> & { aprovacoes: () => string; cofre: () => string; mac: AjustesMac | null; permissoesSeuComputador: PermissoesDoMac | null; sobre: () => string; workspaceTime: { workspace: () => string; pessoas: () => string } | null } {
+function extrasDasConfiguracoes(): ReturnType<typeof extrasDoDs> & { aprovacoes: () => string; cofre: () => string; mac: AjustesMac | null; permissoesSeuComputador: PermissoesDoMac | null; sobre: () => string; workspaceTime: { workspace: () => string; pessoas: () => string; seguranca: () => string } | null } {
   return {
     ...extrasDoDs(), aprovacoes: htmlAprovacoes, cofre: () => renderCofre(telaCofre.estado(), estado.agora || Date.now(), fusoLocal(), botsDoCofre()), mac: ajustesMac, permissoesSeuComputador, sobre: () => renderSobre(atualizacaoNaWeb.tela(), atualizacaoNaWeb.temPonte(), Date.now()),
-    // ADA-252: Workspace e Pessoas, só com a flag e fora do Pessoal.
-    workspaceTime: temSecoesDoWorkspace() ? { workspace: () => renderWorkspace(telaPessoas.estado()), pessoas: () => renderPessoas(telaPessoas.estado(), Date.now()) } : null,
+    // ADA-252 / ADA-319: Workspace, Pessoas e Segurança, só com a flag e fora do Pessoal.
+    workspaceTime: temSecoesDoWorkspace() ? { workspace: () => renderWorkspace(telaPessoas.estado()), pessoas: () => renderPessoas(telaPessoas.estado(), Date.now()), seguranca: () => renderSeguranca(telaPessoas.estado(), estado.marketplace) } : null,
   };
 }
 /** ADR-167: o termo da busca das Configurações; fechar as Configurações ou escolher um achado o limpa. */
@@ -13384,7 +13385,7 @@ function abrirEspaco(pedido: PedidoSecao, lista = false): void {
   if (secao === "geral") void canalAvisos.reler();
   if (secao === "aprovacoes") telaAprovacoes.abrir();
   if (secao === "cofre") void telaCofre.abrir();
-  if ((secao === "workspace" || secao === "pessoas") && estado.espaco?.secao !== "workspace" && estado.espaco?.secao !== "pessoas") telaPessoas.abrir();
+  if ((secao === "workspace" || secao === "pessoas" || secao === "seguranca") && estado.espaco?.secao !== "workspace" && estado.espaco?.secao !== "pessoas" && estado.espaco?.secao !== "seguranca") telaPessoas.abrir();
   const jaAberto = !!estado.espaco;
   if (secao === "conta" && contas?.minhaConta) telaMinhaConta.abrir();
   else if (estado.espaco?.secao === "conta" && contas?.minhaConta) telaMinhaConta.fechar();

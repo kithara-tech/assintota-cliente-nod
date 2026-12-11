@@ -74,7 +74,7 @@ export const HORA_MS = 60 * 60_000;
 export const DIA_MS = 24 * HORA_MS;
 
 /** Domínios de provedor público: o teto por domínio não vale para eles (gmail.com é de todo mundo). */
-const DOMINIOS_PUBLICOS = new Set([
+export const DOMINIOS_PUBLICOS = new Set([
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "yahoo.com.br",
   "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "aol.com", "mail.com", "zoho.com", "zohomail.com",
   "uol.com.br", "bol.com.br", "terra.com.br", "ig.com.br",

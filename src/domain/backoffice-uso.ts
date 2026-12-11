@@ -105,6 +105,7 @@ const ROTULO_MOTIVO: Record<string, string> = {
   teto_canal: "teto do canal",
   alcance_insuficiente: "alcance insuficiente",
   fora_do_catalogo: "fora do catálogo",
+  app_bloqueado_workspace: "app bloqueado no workspace",
   plano_ausente: "sem plano",
   plano_expirado: "plano expirado",
   catalogo_vazio: "catálogo vazio",

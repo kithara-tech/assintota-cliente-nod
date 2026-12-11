@@ -92,6 +92,8 @@ export function lerEmails(texto: string): string[] {
 export function fraseDoErroDoWorkspace(e: unknown, casos: Partial<Record<string, string>> = {}): string {
   if (e instanceof AppDesatualizado) return "Atualize o app do nod para trocar de workspace.";
   if (e instanceof ErroApi) {
+    if (e.motivo && casos[e.motivo]) return casos[e.motivo]!;
+    if (e.motivo === "dominio_nao_permitido" && e.message) return e.message;
     const caso = casos[e.codigo];
     if (caso) return caso;
     if (e.status === 0) return e.message;
@@ -105,7 +107,7 @@ export function fraseDoErroDoWorkspace(e: unknown, casos: Partial<Record<string,
 export type ApiDosWorkspaces = {
   seletor(): Promise<SeletorDto>;
   trocar(tenantId: string, conta?: string): Promise<{ trocaApp: string | null }>;
-  aceitar(o: { conviteId: string } | { token: string }): Promise<{ trocaApp: string | null; workspace: string }>;
+  aceitar(o: { conviteId: string } | { token: string }): Promise<(({ trocaApp: string | null; workspace: string } & { pendente?: false })) | { pendente: true; tenantId: string; workspace: string; pedidoId: string; mensagem: string }>;
   recusar(conviteId: string): Promise<{ ok: true }>;
   adicionarConta(): Promise<{ ok: true }>;
   sairDaConta(o: { conta: string } | { todas: true }): Promise<{ ok: true; saiu: number }>;
@@ -211,6 +213,11 @@ export function criarWorkspaces(d: DepsDosWorkspaces) {
       mudar({ ocupado: conviteId });
       try {
         const r = await d.api().aceitar({ conviteId });
+        if ("pendente" in r && r.pendente) {
+          mudar({ ocupado: null });
+          d.avisar(r.mensagem);
+          return;
+        }
         mudar({ ocupado: null, resolvidos: resolver(conviteId, "entrou"), trocando: { tenantId: "", conta: null, nome: r.workspace || workspace } });
         await seguir(r.trocaApp);
       } catch (erro) {

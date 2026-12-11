@@ -1,5 +1,5 @@
 import type { JsonSchema } from "./json-schema.ts";
-import type { ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, WorkspaceAtualDto } from "./workspace-time.ts";
+import type { ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, ModoCriacaoBotsDto, SegurancaWorkspaceDto, WorkspaceAtualDto } from "./workspace-time.ts";
 
 /**
  * gerir_workspace (definido em 2026-12-01, ADA-252, ADR-201, ADR-135): QUALQUER bot faz pela conversa o que a pessoa faz
@@ -13,7 +13,21 @@ import type { ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, WorkspaceAtualD
  * ferramentas-nod.ts pelo gatilho de 200 linhas da EMENDA 26 e é espalhada em FERRAMENTAS_NOD.
  */
 
-export const ACOES_GERIR_WORKSPACE = ["ver", "historico", "convidar", "reenviar_convite", "cancelar_convite", "criar_link", "desligar_link", "mudar_papel", "ajustar"] as const;
+export const ACOES_GERIR_WORKSPACE = [
+  "ver",
+  "historico",
+  "convidar",
+  "reenviar_convite",
+  "cancelar_convite",
+  "criar_link",
+  "desligar_link",
+  "mudar_papel",
+  "ajustar",
+  "seguranca",
+  "dominios",
+  "aprovar_pedido_link",
+  "recusar_pedido_link",
+] as const;
 export type AcaoGerirWorkspace = (typeof ACOES_GERIR_WORKSPACE)[number];
 /** As que só leem (risco leitura: não mudam nada e não pedem turno limpo). */
 export const LEITURAS_DO_WORKSPACE: readonly AcaoGerirWorkspace[] = ["ver", "historico"];
@@ -29,13 +43,20 @@ export const PROPRIEDADES_WORKSPACE_TIME = {
   limite: { type: "integer", description: "criar_link: quantas pessoas entram pelo link, de 1 a 500 (sem ele, 10)." },
   nome: { type: "string", minLength: 1, maxLength: 60, description: "ajustar: o nome novo do workspace." },
   endereco: { type: "string", minLength: 1, maxLength: 60, description: "ajustar: o endereço novo (letras minúsculas, números e hífen)." },
+  dominios: { type: "array", items: { type: "string", minLength: 1, maxLength: 253 }, maxItems: 50, description: "dominios: lista completa de domínios de e-mail permitidos no workspace (ex.: [\"leapy.com.br\"]); [] libera entrada para qualquer domínio." },
+  link_aprovacao: { type: "boolean", description: "seguranca: true exige que um dono ou admin aprove quem tenta entrar por link de convite." },
+  criacao_bots: { type: "string", enum: ["todos", "admins", "desligado"], description: "seguranca: quem pode criar e compartilhar bots no workspace (todos, admins ou desligado)." },
+  apps_restrito: { type: "boolean", description: "seguranca: true restringe apps do workspace apenas aos listados em apps_permitidos." },
+  apps_permitidos: { type: "array", items: { type: "string", minLength: 1, maxLength: 60 }, maxItems: 100, description: "seguranca: lista de slugs de apps liberados quando apps_restrito estiver ligado (ex.: [\"slack\", \"linear\"])." },
+  proativas: { type: "boolean", description: "seguranca: false desliga mensagens proativas dos bots no workspace." },
+  pedido: { type: "string", minLength: 1, maxLength: 254, description: "aprovar_pedido_link e recusar_pedido_link: e-mail, nome ou id de quem pediu entrada pelo link (como aparece em ver.pedidos_link)." },
 } as const satisfies Record<string, JsonSchema>;
 
 export const FERRAMENTAS_WORKSPACE_TIME = {
   gerir_workspace: {
     type: "object",
     description:
-      "O workspace do time em que a pessoa está (as pessoas que dividem este nod, Ajustes › Pessoas; não são as pastas do computador). Ações: ver (nome, endereço, quem está e com que papel, os convites abertos e o link, e o papel de quem pede), historico (quem fez o quê), convidar {emails, papel?}, reenviar_convite {convite}, cancelar_convite {convite, desfazer?}, criar_link {dias?, limite?, papel?} (devolve a URL para a pessoa copiar), desligar_link, mudar_papel {pessoa, papel} e ajustar {nome?, endereco?}. Use quando a pessoa pedir; uma ação por chamada. Só dono e admin convidam e mudam papéis: a recusa volta explicada, conte em uma frase. Remover alguém, passar a posse e a entrada pelo domínio da empresa ainda são pela tela (Ajustes › Pessoas): diga isso. Nome ambíguo ou desconhecido volta com as opções: pergunte antes de chamar de novo.",
+      "O workspace do time em que a pessoa está (Ajustes › Pessoas e Ajustes › Segurança; não são as pastas do computador). Ações: ver (membros, convites, link, políticas de segurança e pedidos pendentes de link), historico (quem fez o quê), convidar {emails, papel?}, reenviar_convite {convite}, cancelar_convite {convite, desfazer?}, criar_link {dias?, limite?, papel?}, desligar_link, mudar_papel {pessoa, papel}, ajustar {nome?, endereco?}, dominios {dominios} (lista de domínios corporativos permitidos; [] libera tudo), seguranca {link_aprovacao?, criacao_bots?, apps_restrito?, apps_permitidos?, proativas?}, aprovar_pedido_link {pedido} e recusar_pedido_link {pedido}. Só dono e admin alteram Pessoas e Segurança: a recusa volta explicada, conte em uma frase. Remover alguém, passar a posse e ligar auto-entrada pelo domínio seguem pela tela (Ajustes).",
     properties: {
       acao: { type: "string", enum: [...ACOES_GERIR_WORKSPACE] },
       ...PROPRIEDADES_WORKSPACE_TIME,
@@ -56,6 +77,13 @@ export type ArgsGerirWorkspace = {
   limite?: number;
   nome?: string;
   endereco?: string;
+  dominios?: string[];
+  link_aprovacao?: boolean;
+  criacao_bots?: ModoCriacaoBotsDto;
+  apps_restrito?: boolean;
+  apps_permitidos?: string[];
+  proativas?: boolean;
+  pedido?: string;
 };
 
 /** O workspace do jeito que o bot o recebe: sem ids de convite e datas em dia (AAAA-MM-DD). `link.url` só para quem gere e em turno limpo. */
@@ -69,6 +97,15 @@ export type WorkspaceParaBot = {
   membros: { nome: string; email: string | null; papel: "dono" | "admin" | "membro"; voce: boolean }[];
   convites: { email: string; papel: "admin" | "membro"; vale_ate: string; vencido: boolean; pediu_outro: boolean }[];
   link: { url?: string; papel: "admin" | "membro"; vale_ate: string; limite: number; usos: number; vencido: boolean } | null;
+  politicas?: {
+    dominios_permitidos: readonly string[];
+    link_aprovacao: boolean;
+    criacao_bots: ModoCriacaoBotsDto;
+    apps_restrito: boolean;
+    apps_permitidos: readonly string[];
+    proativas: boolean;
+  };
+  pedidos_link?: { nome: string; email: string; papel: "admin" | "membro"; pedido_em: string }[];
 };
 
 export type ErroGerirWorkspace = "fora_da_conversa" | "indisponivel" | "entrada_invalida" | "nao_permitido" | "nao_encontrado" | "nome_ambiguo" | "recusado";
@@ -105,4 +142,7 @@ export interface ServicoWorkspaceDoTime {
   desligarLink(escopo: EscopoDoWorkspace): Promise<{ ok: true }>;
   mudarPapel(escopo: EscopoDoWorkspace, alvo: string, e: { papel: unknown }): Promise<{ ok: true }>;
   ajustar(escopo: EscopoDoWorkspace, e: { nome?: unknown; endereco?: unknown }): Promise<{ nome: string; endereco: string | null }>;
+  definirDominios(escopo: EscopoDoWorkspace, e: { dominios?: unknown }): Promise<SegurancaWorkspaceDto>;
+  definirSeguranca(escopo: EscopoDoWorkspace, e: Record<string, unknown>): Promise<SegurancaWorkspaceDto>;
+  decidirPedidoLink(escopo: EscopoDoWorkspace, pedidoId: string, aprovar: boolean): Promise<{ ok: true; status: "ok" | "ja_membro"; pessoaId: string | null }>;
 }

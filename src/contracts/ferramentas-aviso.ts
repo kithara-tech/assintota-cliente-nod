@@ -30,7 +30,7 @@ export type ArgsAvisarPessoa = { texto: string };
  * entrada_nao_confiavel: o turno nasceu de conteúdo de fora (ADR-026). ja_avisou_neste_turno: o turno já avisou uma vez.
  * texto_vazio: só espaços. fora_do_turno: o turno não é deste bot ou não é rotina, conversa (ou criação) ou pedido de colega.
  */
-export type ErroAvisarPessoa = "texto_vazio" | "entrada_nao_confiavel" | "ja_avisou_neste_turno" | "fora_do_turno";
+export type ErroAvisarPessoa = "texto_vazio" | "entrada_nao_confiavel" | "ja_avisou_neste_turno" | "fora_do_turno" | "proativas_desligadas";
 
 export type ResultadoAvisarPessoa = { ok: true; mensagem_id: string } | { ok: false; erro: ErroAvisarPessoa; instrucao: string };
 

@@ -36,6 +36,7 @@ export const NOME_DA_SECAO: Record<SecaoEspaco, string> = {
   sobre: "Sobre o nod",
   workspace: "Workspace",
   pessoas: "Pessoas",
+  seguranca: "Segurança",
 };
 
 export const AJUSTES: readonly Ajuste[] = [
@@ -71,6 +72,11 @@ export const AJUSTES: readonly Ajuste[] = [
   { id: "nivel-por-app", secao: "aprovacoes", grupo: "Por app", titulo: "Nível por app", frase: "Escolha para cada app se ler e mudar sempre rodam, sempre pedem, ficam bloqueados ou seguem o revisor", palavras: ["sempre permitir", "sempre pedir", "bloqueado", "ferramenta"] },
   { id: "conta", secao: "conta", grupo: null, titulo: "Conta", frase: "Gerencie seu login, seu nome e a saída", palavras: ["login", "sair", "e-mail"] },
   { id: "feedback", secao: "feedback", grupo: null, titulo: "Feedback", frase: "Conte um problema ou uma ideia para o time do nod", palavras: ["bug", "relato", "ideia"] },
+  { id: "seguranca-dominios", secao: "seguranca", grupo: "Acesso ao workspace", titulo: "Domínios de e-mail permitidos", frase: "Só aceita entradas e convites de e-mails dos domínios escolhidos", palavras: ["dominio", "dominios", "email", "corporativo", "restringir", "seguranca"] },
+  { id: "seguranca-link-aprovacao", secao: "seguranca", grupo: "Acesso ao workspace", titulo: "Aprovação para entrar pelo link", frase: "Quem abre um link de convite aguarda aprovação de admin ou dono", palavras: ["link", "aprovacao", "pedido", "entrada", "seguranca"] },
+  { id: "seguranca-criacao-bots", secao: "seguranca", grupo: "Bots e proatividade", titulo: "Quem pode criar e compartilhar bots", frase: "Escolhe se todos, só admins/dono ou ninguém cria e compartilha bots no workspace", palavras: ["bot", "bots", "criar", "compartilhar", "criacao", "admin", "seguranca"] },
+  { id: "seguranca-proativas", secao: "seguranca", grupo: "Bots e proatividade", titulo: "Mensagens proativas dos bots", frase: "Permite ou desliga avisos espontâneos enviados pelos bots sem pedido direto", palavras: ["proativas", "avisos", "mensagens", "pausar", "seguranca"] },
+  { id: "seguranca-apps", secao: "seguranca", grupo: "Apps conectados", titulo: "Restringir catálogo de apps", frase: "Só libera para conexão os apps permitidos pelo workspace", palavras: ["apps", "integracoes", "allowlist", "slack", "gmail", "github", "seguranca"] },
 ];
 
 export function ajustePorId(id: string): Ajuste | null {

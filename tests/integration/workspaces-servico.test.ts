@@ -19,6 +19,10 @@ import { mundoWs, pessoaComConta, type MundoWs } from "../helpers/workspaces-mun
  * em dois tenants (o risco do índice pessoas_email_unico).
  */
 const quemNo = (q: Quem, r: { sessao: { escopo: { tenantId: string; pessoaId: string }; sid: string } }): Quem => ({ ...q, escopo: r.sessao.escopo, sid: r.sessao.sid });
+const aceito = (r: Awaited<ReturnType<MundoWs["w"]["aceitar"]>>) => {
+  if (!("sessao" in r)) throw new Error("esperava entrada concluída");
+  return r;
+};
 
 async function criarLeapy(m: MundoWs, dono: Quem, nome = "Leapy") {
   const r = await m.w.criar(dono, { nome, endereco: `leapy-${Math.random().toString(36).slice(2, 8)}` });
@@ -94,7 +98,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const sel = await m.w.seletor(rafa, []);
       const c = sel.contas[0]!.convites[0]!;
       expect(c).toMatchObject({ workspace: "Leapy", papel: "membro", origem: "convite" });
-      const entrou = await m.w.aceitar(rafa, { conviteId: c.id });
+      const entrou = aceito(await m.w.aceitar(rafa, { conviteId: c.id }));
       expect(entrou).toMatchObject({ tenantId: leapy.tenantId, novo: true });
       expect(m.avisos.some((a) => a.payload.tipo === "entrou" && a.escopo.pessoaId === leapy.sessao.escopo.pessoaId)).toBe(true);
       const estado = await m.w.estado(leapy.sessao.escopo);
@@ -145,7 +149,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       expect((await m.w.criarLink(leapy.sessao.escopo, {})).id).toBe(link.id);
       const token = link.url.split("/c/")[1]!;
       const a = await pessoaComConta(m);
-      expect((await m.w.aceitar(a, { token })).novo).toBe(true);
+      expect(aceito(await m.w.aceitar(a, { token })).novo).toBe(true);
       const b = await pessoaComConta(m);
       await expect(m.w.aceitar(b, { token })).rejects.toMatchObject({ cause: "esgotado" });
       // O link só entra com o token: o id dele (que o admin vê) não basta.
@@ -183,8 +187,8 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const leapy = await criarLeapy(m, marlon);
       const link = await m.w.criarLink(leapy.sessao.escopo, { limite: 10 });
       const token = link.url.split("/c/")[1]!;
-      const rafa = quemNo(await pessoaComConta(m, "Rafa"), await m.w.aceitar(await pessoaComConta(m, "Rafa"), { token }));
-      const bia = await m.w.aceitar(await pessoaComConta(m, "Bia"), { token });
+      const rafa = quemNo(await pessoaComConta(m, "Rafa"), aceito(await m.w.aceitar(await pessoaComConta(m, "Rafa"), { token })));
+      const bia = aceito(await m.w.aceitar(await pessoaComConta(m, "Bia"), { token }));
       await expect(m.w.convidar(rafa.escopo!, { emails: "x@y.com" })).rejects.toMatchObject({ codigo: "nao_permitido" });
       expect((await m.w.estado(rafa.escopo!)).convites).toEqual([]);
       await m.w.mudarPapel(leapy.sessao.escopo, rafa.escopo!.pessoaId, { papel: "admin" });
@@ -220,7 +224,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const token = (await m.w.criarLink(leapy.sessao.escopo, {})).url.split("/c/")[1]!;
       const rafa = await pessoaComConta(m, "Rafa");
       await concluir(rafa.escopo!);
-      const rafaNoLeapy = quemNo(rafa, await m.w.aceitar(rafa, { token }));
+      const rafaNoLeapy = quemNo(rafa, aceito(await m.w.aceitar(rafa, { token })));
       expect(await etapa(rafaNoLeapy.escopo!)).toBe("concluido");
       // A primeira linha do Nod em cada um (e com ela o Nod já existe quando a web abre o workspace).
       expect(m.avisos.find((a) => a.escopo.pessoaId === leapy.sessao.escopo.pessoaId && a.texto.startsWith("Pronto"))?.texto).toBe("Pronto, o Leapy é seu. Ele nasce vazio, só comigo.");
@@ -230,7 +234,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       expect(nod?.n).toBe(1);
       // Quem ainda não passou pela apresentação continua com ela por fazer no workspace novo.
       const caio = await pessoaComConta(m, "Caio");
-      const caioNoLeapy = quemNo(caio, await m.w.aceitar(caio, { token }));
+      const caioNoLeapy = quemNo(caio, aceito(await m.w.aceitar(caio, { token })));
       expect(await etapa(caioNoLeapy.escopo!)).toBeNull();
       // 254 J1-6: removida, ela volta ao Pessoal dela sem a apresentação (a etapa já feita lá não muda).
       await m.w.remover(leapy.sessao.escopo, rafaNoLeapy.escopo!.pessoaId);
@@ -248,7 +252,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const token = (await m.w.criarLink(leapy.sessao.escopo, {})).url.split("/c/")[1]!;
       const biaAntes = await pessoaComConta(m, "Bia");
       const pessoalDaBia = biaAntes.escopo!;
-      const entrou = await m.w.aceitar(biaAntes, { token });
+      const entrou = aceito(await m.w.aceitar(biaAntes, { token }));
       const bia = quemNo(biaAntes, entrou);
       await botNo(trx, bia, "Rita");
       const r = await m.w.remover(leapy.sessao.escopo, bia.escopo!.pessoaId);
@@ -271,7 +275,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const leapy = await criarLeapy(m, marlon);
       await expect(m.w.sair(leapy.q, {})).rejects.toMatchObject({ cause: "sozinho" });
       const token = (await m.w.criarLink(leapy.sessao.escopo, {})).url.split("/c/")[1]!;
-      const rafa = await m.w.aceitar(await pessoaComConta(m, "Rafa"), { token });
+      const rafa = aceito(await m.w.aceitar(await pessoaComConta(m, "Rafa"), { token }));
       await expect(m.w.sair(leapy.q, {})).rejects.toMatchObject({ cause: "precisa_sucessor" });
       const saiu = await m.w.sair(leapy.q, { sucessor: rafa.sessao.escopo.pessoaId });
       expect(saiu.sessao.escopo).toEqual(marlon.escopo);
@@ -286,7 +290,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const leapy = await criarLeapy(m, marlon);
       const token = (await m.w.criarLink(leapy.sessao.escopo, {})).url.split("/c/")[1]!;
       const rafaAntes = await pessoaComConta(m, "Rafa");
-      const rafa = quemNo(rafaAntes, await m.w.aceitar(rafaAntes, { token }));
+      const rafa = quemNo(rafaAntes, aceito(await m.w.aceitar(rafaAntes, { token })));
       await m.w.sair(rafa, { sucessor: leapy.sessao.escopo.pessoaId });
       expect(m.avisos.filter((a) => a.payload.tipo === "posse")).toEqual([]);
       expect((await m.w.estado(leapy.sessao.escopo)).membros.map((x) => x.papel)).toEqual(["dono"]);
@@ -345,7 +349,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       expect(await m.w.ajustar(leapy.sessao.escopo, { nome: "Leapy Edtech" })).toMatchObject({ nome: "Leapy Edtech" });
       const token = (await m.w.criarLink(leapy.sessao.escopo, {})).url.split("/c/")[1]!;
       const rafaAntes = await pessoaComConta(m, "Rafa");
-      const rafa = quemNo(rafaAntes, await m.w.aceitar(rafaAntes, { token }));
+      const rafa = quemNo(rafaAntes, aceito(await m.w.aceitar(rafaAntes, { token })));
       await expect(m.w.excluir(rafa, { confirmacao: "Leapy Edtech" })).rejects.toMatchObject({ codigo: "nao_permitido" });
       await expect(m.w.excluir(leapy.q, { confirmacao: "Leapy" })).rejects.toMatchObject({ cause: "nome_diferente" });
       const r = await m.w.excluir(leapy.q, { confirmacao: "Leapy Edtech" });
@@ -409,8 +413,8 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const marlon = await pessoaComConta(m, "Marlon");
       const leapy = await criarLeapy(m, marlon);
       const token = (await m.w.criarLink(leapy.sessao.escopo, { limite: 5 })).url.split("/c/")[1]!;
-      const bia = (await m.w.aceitar(await pessoaComConta(m, "Bia"), { token })).sessao.escopo;
-      const rafa = (await m.w.aceitar(await pessoaComConta(m, "Rafa"), { token })).sessao.escopo;
+      const bia = aceito(await m.w.aceitar(await pessoaComConta(m, "Bia"), { token })).sessao.escopo;
+      const rafa = aceito(await m.w.aceitar(await pessoaComConta(m, "Rafa"), { token })).sessao.escopo;
       const vivos = async (e: typeof bia) => {
         await vincularEscopo(trx, e);
         const [l] = await trx<{ n: number }[]>`select count(*)::int as n from mcp_tokens where tenant_id = ${e.tenantId} and owner_id = ${e.pessoaId} and revogado_em is null`;
@@ -467,7 +471,7 @@ describeIntegracao("workspace do time (ADA-252): serviço", () => {
       const sel = await m.w.seletor(caio, []);
       const c = sel.contas[0]!.convites.find((x) => x.origem === "dominio");
       expect(c).toMatchObject({ workspace: "Leapy" });
-      const r = await m.w.aceitar(caio, { conviteId: c!.id });
+      const r = aceito(await m.w.aceitar(caio, { conviteId: c!.id }));
       expect(r.tenantId).toBe(leapy.tenantId);
       expect((await m.w.estado(r.sessao.escopo)).papel).toBe("membro");
       await m.w.dominio(leapy.sessao.escopo, { ligar: false });

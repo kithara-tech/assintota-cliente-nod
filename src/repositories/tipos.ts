@@ -70,6 +70,7 @@ import type { trocasDeIaRepo } from "./trocas-de-ia.repo.ts";
 import type { rotinaRitmoRepo } from "./rotina-ritmo.repo.ts";
 import type { turnoCredenciaisRepo } from "./turno-credenciais.repo.ts";
 import type { acoesPeloModoRepo } from "./acoes-pelo-modo.repo.ts";
+import type { segurancaWorkspaceRepo } from "./seguranca-workspace.repo.ts";
 import type { preferenciasRepo, raioXRepo } from "./raio-x.repo.ts";
 import type { turnoPassosRepo } from "./turno-passos.repo.ts";
 import type { perfilRepo } from "./perfil.repo.ts";
@@ -210,4 +211,6 @@ export interface Repos {
   cofreLogins: ReturnType<typeof cofreLoginsRepo>;
   /** ADR-195 (0185): o cofre em envelope (chave do tenant, itens, concessões, eventos); só cifra entra e sai. */
   cofre: ReturnType<typeof cofreRepo>;
+  /** ADA-319 (0203): políticas de segurança do workspace e papel do ator atual. */
+  segurancaWorkspace: ReturnType<typeof segurancaWorkspaceRepo>;
 }

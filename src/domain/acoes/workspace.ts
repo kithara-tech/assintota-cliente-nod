@@ -40,4 +40,8 @@ export const ACOES_WORKSPACE = [
   { id: "workspace.passar_posse", titulo: "Passar ou assumir a posse do workspace", risco: "pessoa_confirma", cartaoNoChat: true, chat: falta },
   { id: "workspace.remover_membro", titulo: "Remover alguém do workspace", risco: "arriscada", cartaoNoChat: true, chat: falta },
   { id: "workspace.dominio", titulo: "Ligar ou desligar a entrada pelo domínio da empresa", risco: "arriscada", cartaoNoChat: true, chat: falta },
+  { id: "workspace.seguranca", titulo: "Definir políticas de segurança e apps permitidos no workspace", schema: objeto({ link_aprovacao: P.link_aprovacao, criacao_bots: P.criacao_bots, apps_restrito: P.apps_restrito, apps_permitidos: P.apps_permitidos, proativas: P.proativas }, []), risco: "muda", cartaoNoChat: false, chat: vivo, casoDeUso: "workspace.seguranca" },
+  { id: "workspace.dominios", titulo: "Definir domínios de e-mail permitidos no workspace", schema: objeto({ dominios: P.dominios }, ["dominios"]), risco: "muda", cartaoNoChat: false, chat: vivo, casoDeUso: "workspace.dominios" },
+  { id: "workspace.aprovar_pedido_link", titulo: "Aprovar pedido pendente de entrada por link", schema: objeto({ pedido: P.pedido }, ["pedido"]), risco: "muda", cartaoNoChat: false, chat: vivo, casoDeUso: "workspace.aprovar_pedido_link" },
+  { id: "workspace.recusar_pedido_link", titulo: "Recusar pedido pendente de entrada por link", schema: objeto({ pedido: P.pedido }, ["pedido"]), risco: "muda", cartaoNoChat: false, chat: vivo, casoDeUso: "workspace.recusar_pedido_link" },
 ] as const satisfies readonly DefinicaoAcao[];

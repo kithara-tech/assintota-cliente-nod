@@ -28,12 +28,23 @@ import { mundoWs, pessoaComConta, type MundoWs } from "../helpers/workspaces-mun
  * pode, Paper 254 J5-8), o turno com conteúdo de fora, o link que só sai para quem gere e o efeito fora da transação.
  */
 
+import type { ModoCriacaoBotsDto } from "../../src/contracts/workspace-time.ts";
+
 type Retrato = {
   nome: string;
   endereco: string | null;
   membros: [string | null, string][];
   convites: [string, string, boolean][];
-  link: { papel: string; limite: number; dias: number } | null;
+  link: { papel: string; limite: number; dias: number; usos: number } | null;
+  politicas: {
+    dominiosPermitidos: readonly string[];
+    linkAprovacao: boolean;
+    criacaoBots: ModoCriacaoBotsDto;
+    appsRestrito: boolean;
+    appsPermitidos: readonly string[];
+    proativas: boolean;
+  } | null;
+  pedidosLink: [string, string][];
 };
 
 const SUFIXO = randomUUID().slice(0, 6);
@@ -51,6 +62,7 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
     const m = mundoWs(trx);
     const marlon = await pessoaComConta(m, "Marlon");
     const rafa = await pessoaComConta(m, "Rafa");
+    const beto = await pessoaComConta(m, "Beto");
     const criado = await m.w.criar(marlon, { nome: "Leapy", endereco: ENDERECO });
     const escopo = criado.sessao.escopo;
     await m.w.convidar(escopo, { emails: [rafa.email], papel: "membro" });
@@ -58,10 +70,11 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
     const convite = sel.contas[0]?.convites.find((c) => c.tenantId === escopo.tenantId);
     if (!convite) throw new Error("sem convite da Rafa");
     const entrou = await m.w.aceitar(rafa, { conviteId: convite.id });
+    if ("pendente" in entrou && entrou.pendente) throw new Error("convite por e-mail não fica pendente");
     const rafaNoLeapy = entrou.sessao.escopo;
     await m.w.convidar(escopo, { emails: [BIA], papel: "admin" });
     const bot = await botNo(trx, escopo, "Faustino", o.confianca ?? "confiavel");
-    return { m, escopo, rafaNoLeapy, rafaEmail: rafa.email, marlonEmail: marlon.email, bot, d: chat(trx, m, escopo) };
+    return { m, escopo, rafaNoLeapy, rafaEmail: rafa.email, marlonEmail: marlon.email, beto, bot, d: chat(trx, m, escopo) };
   }
 
   async function botNo(trx: Tx, escopo: Escopo, nome: string, confianca: "confiavel" | "nao_confiavel") {
@@ -87,22 +100,34 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
       desligarLink: (e) => comEscopo(s.desligarLink(e)),
       mudarPapel: (e, alvo, x) => comEscopo(s.mudarPapel(e, alvo, x)),
       ajustar: (e, x) => comEscopo(s.ajustar(e, x)),
+      definirDominios: (e, x) => comEscopo(s.definirDominios(e, x)),
+      definirSeguranca: (e, x) => comEscopo(s.definirSeguranca(e, x)),
+      decidirPedidoLink: (e, id, aprovar) => comEscopo(s.decidirPedidoLink(e, id, aprovar)),
     };
     return d;
   }
 
   /** O estado da tela, com os e-mails de cada lado (cada montagem cria contas novas) trocados pelo papel na história. */
-  async function retrato(mm: { m: MundoWs; escopo: Escopo; rafaEmail: string; marlonEmail: string }): Promise<Retrato> {
+  async function retrato(mm: { m: MundoWs; escopo: Escopo; rafaEmail: string; marlonEmail: string; beto: { email: string } }): Promise<Retrato> {
     const { m, escopo } = mm;
     const w = await m.w.estado(escopo);
-    const quem = (e: string | null) => (e === mm.rafaEmail ? "rafa" : e === mm.marlonEmail ? "marlon" : e);
+    const quem = (e: string | null) => (e === mm.rafaEmail ? "rafa" : e === mm.marlonEmail ? "marlon" : e === mm.beto.email ? "beto" : e);
     return {
       nome: w.nome,
       endereco: w.endereco,
       membros: w.membros.map((x) => [quem(x.email), x.papel] as [string | null, string]).sort(),
       convites: w.convites.map((c) => [c.email, c.papel, c.reenviadoEm !== null] as [string, string, boolean]).sort(),
-      link: w.link ? { papel: w.link.papel, limite: w.link.limite, dias: Math.round((w.link.expiraEm - m.agora.t) / DIA_MS) } : null,
+      link: w.link ? { papel: w.link.papel, limite: w.link.limite, dias: Math.round((w.link.expiraEm - m.agora.t) / DIA_MS), usos: w.link.usos } : null,
+      politicas: w.politicas ?? null,
+      pedidosLink: (w.pedidosLink ?? []).map((p) => [quem(p.email) ?? "", p.papel] as [string, string]).sort(),
     };
+  }
+
+  async function abrirPedidoDoBeto(m: M) {
+    await m.m.w.definirSeguranca(m.escopo, { linkAprovacao: true });
+    const link = await m.m.w.criarLink(m.escopo, { dias: 7, limite: 10, papel: "membro" });
+    const token = link.url.split("/c/")[1]!;
+    await m.m.w.aceitar(m.beto, { token });
   }
 
   /** A tela: o handler da rota que declara a ação, no escopo da sessão, como o roteador chama. */
@@ -125,7 +150,7 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
   }
 
   type M = Awaited<ReturnType<typeof montar>>;
-  type Cenario = { id: string; antes?: (m: M) => Promise<unknown>; tela: (m: M, ids: { bia: string; rafa: string }) => [caminho: string, corpo?: unknown]; chat: (m: M) => ArgsGerirWorkspace };
+  type Cenario = { id: string; antes?: (m: M) => Promise<unknown>; tela: (m: M, ids: { bia: string; rafa: string; pedido: string }) => [caminho: string, corpo?: unknown]; chat: (m: M) => ArgsGerirWorkspace };
   const CENARIOS: Cenario[] = [
     { id: "workspace.ajustar", tela: () => ["/workspace", { nome: "Leapy Edtech", endereco: `${ENDERECO}-2` }], chat: () => ({ acao: "ajustar", nome: "Leapy Edtech", endereco: `${ENDERECO}-2` }) },
     { id: "workspace.convidar", tela: () => ["/workspace/convites", { emails: NOVO, papel: "admin" }], chat: () => ({ acao: "convidar", emails: [NOVO], papel: "admin" }) },
@@ -134,15 +159,29 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
     { id: "workspace.criar_link", tela: () => ["/workspace/link", { dias: 30, limite: 25, papel: "admin" }], chat: () => ({ acao: "criar_link", dias: 30, limite: 25, papel: "admin" }) },
     { id: "workspace.desligar_link", antes: (m) => m.m.w.criarLink(m.escopo, { dias: 7, limite: 10 }), tela: () => ["/workspace/link/desligar"], chat: () => ({ acao: "desligar_link" }) },
     { id: "workspace.mudar_papel", tela: (_m, ids) => [`/workspace/membros/${ids.rafa}/papel`, { papel: "admin" }], chat: (m) => ({ acao: "mudar_papel", pessoa: m.rafaEmail, papel: "admin" }) },
+    { id: "workspace.dominios", tela: () => ["/workspace/seguranca/dominios", { dominios: ["LEAPY.TEST", "leapy.com.br"] }], chat: () => ({ acao: "dominios", dominios: ["LEAPY.TEST", "leapy.com.br"] }) },
+    { id: "workspace.seguranca", tela: () => ["/workspace/seguranca", { linkAprovacao: true, criacaoBots: "admins", appsRestrito: true, appsPermitidos: ["slack", "linear"], proativas: false }], chat: () => ({ acao: "seguranca", link_aprovacao: true, criacao_bots: "admins", apps_restrito: true, apps_permitidos: ["slack", "linear"], proativas: false }) },
+    { id: "workspace.aprovar_pedido_link", antes: abrirPedidoDoBeto, tela: (_m, ids) => [`/workspace/link/pedidos/${ids.pedido}/aprovar`, {}], chat: (m) => ({ acao: "aprovar_pedido_link", pedido: m.beto.email }) },
+    { id: "workspace.recusar_pedido_link", antes: abrirPedidoDoBeto, tela: (_m, ids) => [`/workspace/link/pedidos/${ids.pedido}/recusar`, {}], chat: (m) => ({ acao: "recusar_pedido_link", pedido: m.beto.email }) },
   ];
 
   it("cobre exatamente as ações vivas do workspace, e o registro aponta para este contrato pelo gerir_workspace", () => {
     const vivas = ACOES_WORKSPACE.filter((a) => a.chat.estado === "vivo");
     expect(CENARIOS.map((c) => c.id).sort()).toEqual(vivas.map((a) => a.id).sort());
     for (const a of vivas) expect(a.chat).toEqual({ estado: "vivo", via: { ferramenta: "gerir_workspace" }, contrato: "tests/integration/paridade-workspace.test.ts" });
-    // As de cartão (remover, posse, domínio) e as que trocam o cookie seguem fora do chat, com a onda dona.
+    // As de cartão (remover, posse, domínio de auto-entrada) e as que trocam o cookie seguem fora do chat.
     expect(ACOES_WORKSPACE.filter((a) => a.chat.estado !== "vivo").map((a) => a.id).sort()).toEqual(
-      ["workspace.criar", "workspace.dominio", "workspace.entrar", "workspace.excluir", "workspace.passar_posse", "workspace.recusar_convite", "workspace.remover_membro", "workspace.sair", "workspace.trocar"].sort(),
+      [
+        "workspace.criar",
+        "workspace.dominio",
+        "workspace.entrar",
+        "workspace.excluir",
+        "workspace.passar_posse",
+        "workspace.recusar_convite",
+        "workspace.remover_membro",
+        "workspace.sair",
+        "workspace.trocar",
+      ].sort(),
     );
   });
 
@@ -154,7 +193,11 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
       await c.antes?.(m);
       inicial = await retrato(m);
       const w = await m.m.w.estado(m.escopo);
-      const ids = { bia: w.convites.find((x) => x.email === BIA)?.id ?? "", rafa: w.membros.find((x) => x.email === m.rafaEmail)?.pessoaId ?? "" };
+      const ids = {
+        bia: w.convites.find((x) => x.email === BIA)?.id ?? "",
+        rafa: w.membros.find((x) => x.email === m.rafaEmail)?.pessoaId ?? "",
+        pedido: w.pedidosLink?.[0]?.id ?? "",
+      };
       const [caminho, corpo] = c.tela(m, ids);
       await pelaTela(m.m, m.escopo, c.id, caminho, corpo);
       telaFinal = await retrato(m);
@@ -192,7 +235,16 @@ describeIntegracao("paridade tela × chat do workspace do time (ADA-252, ADR-135
       const antes = await retrato(m);
       const botDaRafa = await botNo(trx, m.rafaNoLeapy, "Lia", "confiavel");
       const d = chat(trx, m.m, m.rafaNoLeapy);
-      for (const pedido of [{ acao: "convidar", emails: [NOVO] }, { acao: "mudar_papel", pessoa: m.marlonEmail, papel: "membro" }, { acao: "criar_link" }, { acao: "historico" }] as ArgsGerirWorkspace[]) {
+      for (const pedido of [
+        { acao: "convidar", emails: [NOVO] },
+        { acao: "mudar_papel", pessoa: m.marlonEmail, papel: "membro" },
+        { acao: "criar_link" },
+        { acao: "historico" },
+        { acao: "dominios", dominios: ["leapy.test"] },
+        { acao: "seguranca", proativas: false },
+        { acao: "aprovar_pedido_link", pedido: "qualquer@leapy.test" },
+        { acao: "recusar_pedido_link", pedido: "qualquer@leapy.test" },
+      ] as ArgsGerirWorkspace[]) {
         const r = (await gerirWorkspace(d, { ...botDaRafa, ...pedido })).data;
         expect(r, pedido.acao).toMatchObject({ ok: false, erro: "nao_permitido" });
         expect((r as { instrucao: string }).instrucao).toMatch(/Só o dono e os admins/);

@@ -9,6 +9,7 @@ import { ErroDeDominio } from "../domain/erro.ts";
 import { pacoteDoAppDto, permissoesParaGravar } from "../domain/instalar-app.ts";
 import { log } from "../obs/log.ts";
 import { autoriaPessoa, evento, PRAZO_DECISAO_PADRAO_MS } from "./autoria-evento.ts";
+import { exigirAppPermitido } from "./politica-workspace.ts";
 import { autoriaDoAgente } from "./registrar-negacao.ts";
 import type { CasoDeUso, Deps } from "./tipos.ts";
 
@@ -473,6 +474,7 @@ export const decidirApp: CasoDeUso<{ decisaoId: string; recusar: boolean }, { cr
     await deps.repos.appsDoBot.travar(payload.alvoId);
     // ADA-351: o card Instalar confere o nome e o limite como o Criar (a forma e a fonte do pacote são fixas: html e pacote).
     const pac = payload.pacote;
+    if (pac) await exigirAppPermitido(deps, pac.slug);
     const v = await validarCriacao(deps, pac
       ? { alvoId: payload.alvoId, nome: payload.nome, icone: payload.icone, fonte: "bot", forma: "lista" }
       : { alvoId: payload.alvoId, nome: payload.nome, icone: payload.icone, fonte: payload.fonte, fonte_ref: payload.fonteRef, forma: payload.forma, regra_pede: payload.regraPede, pede_quando: payload.pedeQuando ?? undefined });
@@ -537,6 +539,7 @@ export async function permitirApp(deps: Deps, input: { agenteId: string; app: st
   const app = await acharApp(deps, input.agenteId, input.app);
   if (!app?.pacote) return { data: falha("nao_encontrado", `o app ${input.app} não é um app instalado deste bot`), events: [] };
   const dto = pacoteDoAppDto(app.pacote);
+  if (!input.revogar) await exigirAppPermitido(deps, dto.slug);
   const dadas = input.revogar ? [] : permissoesParaGravar(dto.permissoes, input.permitir ?? [], dto.dadas);
   if (!dadas) return { data: falha("entrada_invalida", "o app não pede essa permissão"), events: [] };
   const novo = await deps.repos.appsDoBot.gravarPermissoes(app.id, dadas);

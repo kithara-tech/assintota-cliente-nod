@@ -17,6 +17,8 @@ export type PaginaDoConvite = {
   pedido: boolean;
   /** O aceite voltou dizendo que o convite é de outro e-mail (J3-1). */
   outroEmail: boolean;
+  /** ADA-319: o link aguarda aprovação de quem administra o workspace (HTTP 202). */
+  pendenteAprovacao?: string | null;
   erro: string | null;
 };
 
@@ -38,6 +40,7 @@ export function htmlPaginaDoConvite(p: PaginaDoConvite): string {
   const quem = v.quem;
   const ws = v.workspace;
   if (p.outroEmail) return cartao("Este convite é para outro e-mail", `O convite de ${quem} para o ${ws} foi para outro endereço. Entre com a conta desse e-mail para aceitar.`, `${bt("adicionar-conta", "Entrar com outra conta", "pri wsc-largo", p.ocupado)}${bt("fechar", "Agora não", "fantasma")}`);
+  if (p.pendenteAprovacao) return cartao("Pedido enviado para aprovação", p.pendenteAprovacao, irAoNod);
   if (v.estado === "esgotado") return cartao("Este link já foi usado", `O link de ${quem} para o ${ws} já chegou ao limite de pessoas. Peça um link novo a ${quem}.`, irAoNod);
   if (v.estado === "vencido") {
     if (v.tipo === "link") return cartao("Este link venceu", `O link de ${quem} para o ${ws} valia até ${diaPorExtenso(v.expiraEm)}. Peça um link novo a ${quem}.`, irAoNod);
@@ -45,7 +48,10 @@ export function htmlPaginaDoConvite(p: PaginaDoConvite): string {
     return cartao("Este convite venceu", `O convite de ${quem} para o ${ws} valia até ${diaPorExtenso(v.expiraEm)}. Peça outro: o convite novo chega no seu e-mail.`, `${bt("pedir-outro", "Pedir um convite novo", "pri wsc-largo", p.ocupado)}${bt("fechar", "Agora não", "fantasma")}`, p.erro);
   }
   const papel = v.papel === "admin" ? "admin" : "membro";
-  const texto = `${quem} convidou você para o ${ws}. Você entra como ${papel} · vale até ${diaPorExtenso(v.expiraEm)}.`;
+  const notaAprovacao = v.linkAprovacao ? " A entrada por este link precisa de aprovação." : "";
+  const notaDominios = v.dominiosPermitidos?.length ? ` Apenas e-mails ${v.dominiosPermitidos.map((dom) => `@${dom}`).join(", ")} podem entrar.` : "";
+  const texto = `${quem} convidou você para o ${ws}. Você entra como ${papel} · vale até ${diaPorExtenso(v.expiraEm)}.${notaAprovacao}${notaDominios}`;
+  const rotuloAceitar = p.ocupado ? "Entrando…" : v.linkAprovacao ? `Pedir para entrar no ${ws}` : `Entrar no ${ws}`;
   if (p.sessao === "provisoria") return cartao(`Entrar no ${ws}`, `${texto} Para entrar, use a sua conta: Google ou um código no e-mail.`, `${bt("entrar-na-conta", "Entrar com a minha conta", "pri wsc-largo", p.ocupado)}${bt("fechar", "Agora não", "fantasma")}`, p.erro);
-  return cartao(`Entrar no ${ws}`, texto, `${bt("aceitar", p.ocupado ? "Entrando…" : `Entrar no ${ws}`, "pri wsc-largo", p.ocupado)}${bt("fechar", "Agora não", "fantasma")}`, p.erro);
+  return cartao(`Entrar no ${ws}`, texto, `${bt("aceitar", rotuloAceitar, "pri wsc-largo", p.ocupado)}${bt("fechar", "Agora não", "fantasma")}`, p.erro);
 }

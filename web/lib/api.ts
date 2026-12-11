@@ -29,7 +29,7 @@ import type { MaquinasDto } from "../../src/contracts/maquina.ts";
 import type { OpcoesOndeRodaDto } from "../../src/contracts/vm-do-nod.ts";
 import type { OpcoesRemover, PreviaRemoverDto, ResultadoRemoverDto } from "../../src/contracts/remover-computador.ts";
 import type { InstalacaoCriadaDto, InstalacaoSshDto, MetodoSsh } from "../../src/contracts/instalacoes-ssh.ts";
-import type { ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, PreviaConviteDto, SeletorDto, WorkspaceAtualDto } from "../../src/contracts/workspace-time.ts";
+import type { ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, ModoCriacaoBotsDto, PedidoLinkDto, PreviaConviteDto, SegurancaWorkspaceDto, SeletorDto, WorkspaceAtualDto } from "../../src/contracts/workspace-time.ts";
 import type { CadastroDto, EntrarDto, EsperaPareamentoDto, EstadoContaDto, EstadoPareamentoDto, ImportarDto, PareamentoAbertoDto, PedirPareamentoDto, RedefinirDto, SessoesDto, TrocarSenhaDto, VerificarDto } from "../../src/contracts/conta.ts";
 import type { ContaNuvemDto, DormirAposMin, MaquinaCriandoDto, TamanhoMaquinaNuvem } from "../../src/contracts/provedor-nuvem.ts";
 import type { CodigoCifrado, ContasIaDto, FrenteAtivaDaConta, IaComConta, LoginNaMaquina, ModoDasContas, MotivoDaNota } from "../../src/contracts/contas-ia.ts";
@@ -993,7 +993,7 @@ export const workspacesApi = {
   sair: async (sucessor: string | null) => pedir<TrocaDeSessaoDto & { bots: number }>("POST", "/api/conta/workspaces/sair", sucessor ? { sucessor } : {}, await doApp()),
   excluir: async (confirmacao: string) => pedir<TrocaDeSessaoDto & { ok: true }>("POST", "/api/conta/workspaces/excluir", { confirmacao }, await doApp()),
   previa: (token: string) => pedirDeNovoSeCair<PreviaConviteDto>("GET", `/api/conta/convite?t=${encodeURIComponent(token)}`),
-  aceitar: async (o: { token: string } | { conviteId: string }) => pedir<TrocaDeSessaoDto & { tenantId: string; workspace: string; novo: boolean }>("POST", "/api/conta/convite/aceitar", o, await doApp()),
+  aceitar: async (o: { token: string } | { conviteId: string }) => pedir<(TrocaDeSessaoDto & { tenantId: string; workspace: string; novo: boolean; pendente?: false }) | { pendente: true; tenantId: string; workspace: string; pedidoId: string; mensagem: string }>("POST", "/api/conta/convite/aceitar", o, await doApp()),
   recusar: (conviteId: string) => pedir<{ ok: true }>("POST", "/api/conta/convite/recusar", { conviteId }),
   pedirOutro: (token: string) => pedir<{ ok: true }>("POST", "/api/conta/convite/pedir-outro", { token }),
 };
@@ -1002,6 +1002,7 @@ export const workspacesApi = {
 export function workspaceAtualApi(tenantId: string) {
   const base = `/api/t/${encodeURIComponent(tenantId)}/workspace`;
   const post = <T>(caminho: string, corpo: unknown = {}) => pedir<T>("POST", `${base}${caminho}`, corpo);
+  const put = <T>(caminho: string, corpo: unknown = {}) => pedir<T>("PUT", `${base}${caminho}`, corpo);
   const id = (x: string) => encodeURIComponent(x);
   return {
     estado: () => pedirDeNovoSeCair<WorkspaceAtualDto>("GET", base),
@@ -1016,6 +1017,12 @@ export function workspaceAtualApi(tenantId: string) {
     passarPosse: (pessoaId: string) => post<{ ok: true }>(`/membros/${id(pessoaId)}/posse`),
     remover: (pessoaId: string) => post<{ ok: true; bots: number }>(`/membros/${id(pessoaId)}/remover`),
     dominio: (ligar: boolean) => post<{ dominio: string | null; ligado: boolean }>("/dominio", { ligar }),
+    seguranca: () => pedirDeNovoSeCair<SegurancaWorkspaceDto & { pedidosLink: PedidoLinkDto[] }>("GET", `${base}/seguranca`),
+    definirDominios: (dominios: readonly string[]) => put<SegurancaWorkspaceDto>("/seguranca/dominios", { dominios }),
+    definirSeguranca: (o: { criacaoBots?: ModoCriacaoBotsDto; linkAprovacao?: boolean; proativas?: boolean; appsRestrito?: boolean; appsPermitidos?: readonly string[] }) => put<SegurancaWorkspaceDto>("/seguranca", o),
+    pedidosLink: () => pedirDeNovoSeCair<{ pedidos: PedidoLinkDto[] }>("GET", `${base}/link/pedidos`),
+    aprovarPedidoLink: (pedidoId: string) => post<{ ok: true; status: "ok" | "ja_membro"; pessoaId: string | null }>(`/link/pedidos/${id(pedidoId)}/aprovar`),
+    recusarPedidoLink: (pedidoId: string) => post<{ ok: true; status: "ok" | "ja_membro"; pessoaId: string | null }>(`/link/pedidos/${id(pedidoId)}/recusar`),
   };
 }
 export type WorkspaceAtualApi = ReturnType<typeof workspaceAtualApi>;

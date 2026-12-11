@@ -408,3 +408,26 @@ html[data-estreita] .ws-anel { top: 52px; left: 0; }
 @media (forced-colors: active) {
   .ws-criar-dialogo .ws-criar .ws-campo > input:focus { outline: 2px solid CanvasText; outline-offset: 2px; }
 }
+
+/* =====================================================================================
+   ADA-319 · Ajustes › Segurança e pedidos pendentes de entrada pelo link
+   ===================================================================================== */
+.wsp-pedido-link .lc-ctrl, .wsp-pedido-acoes { display: flex; align-items: center; gap: 8px; }
+.wsp-seg-bloco .lc-txt { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.wsp-seg-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wsp-seg-form input { flex: 1 1 200px; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--borda-forte); border-radius: var(--raio-8); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-corpo-2); }
+.wsp-seg-form input:focus { outline: none; border-color: var(--ink-3); }
+.wsp-erro-inline { margin: 0; color: var(--danger); font-size: var(--fs-legenda); }
+.wsp-valor-passivo { color: var(--ink-2); font-size: var(--fs-corpo-2); font-weight: var(--peso-medio); }
+
+@media (hover: none) and (pointer: coarse) and (max-width: 600px), (hover: none) and (pointer: coarse) and (max-height: 500px) {
+  .wsp-seg-form { flex-direction: column; align-items: stretch; }
+  .wsp-seg-form input, .wsp-seg-form .bt { flex: 0 0 auto; font-size: var(--cel-campo); min-height: var(--cel-alvo); height: var(--cel-alvo); }
+  :is(.espaco-conteudo .wsp-secao, .wsp-secao) .wsp-pedido-acoes .bt,
+  :is(.espaco-conteudo .wsp-secao, .wsp-secao) [data-act="wsp-dominio-remover"] { min-height: var(--cel-alvo); height: var(--cel-alvo); padding: 0 14px; }
+  .wsp-pedido-acoes { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+}
+
+@media (forced-colors: active) {
+  .wsp-seg-form input:focus { outline: 2px solid CanvasText; outline-offset: 2px; }
+}

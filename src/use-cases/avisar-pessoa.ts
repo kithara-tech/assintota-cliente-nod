@@ -3,6 +3,7 @@ import type { RuntimeEvent } from "../contracts/evento.ts";
 import type { ErroAvisarPessoa, ResultadoAvisarPessoa } from "../contracts/ferramentas-aviso.ts";
 import type { CasoNod, SaidaCasoDeUso } from "../contracts/servicos.ts";
 import { autoriaAgente, evento } from "./apoio-l7.ts";
+import { permitirProativaNoWorkspace } from "./politica-workspace.ts";
 import type { Deps } from "./tipos.ts";
 
 /**
@@ -22,6 +23,7 @@ const RECUSA: Record<ErroAvisarPessoa, string> = {
   entrada_nao_confiavel: "Este turno nasceu de conteúdo de fora, que não escolhe o que vira aviso. Nada foi enviado; escreva na conversa, se precisar.",
   texto_vazio: "O aviso veio sem texto. Nada foi enviado; chame de novo com o que a pessoa precisa saber.",
   ja_avisou_neste_turno: "Você já avisou a pessoa neste turno. Nada foi enviado de novo; o resto vai na sua fala final.",
+  proativas_desligadas: "As mensagens proativas dos bots estão desligadas neste workspace. Nada foi enviado.",
 };
 
 // A criação é a conversa do bot ainda não confirmado (ADR-050: bot novo é bot completo).
@@ -38,6 +40,7 @@ export function chaveDoAvisoDoTurno(turnoId: string): string {
 }
 
 export const avisarPessoa: CasoNod<Deps, "avisar_pessoa"> = async (deps, input) => {
+  if (!(await permitirProativaNoWorkspace(deps))) return recusa("proativas_desligadas");
   const turno = await deps.repos.turnos.buscar(input.turnoId);
   const modo = input.plano?.modoTurno ?? turno?.origem ?? null;
   if (!turno || turno.agenteId !== input.agenteId || turno.conversaId !== input.conversaId || !modo || !MODOS_COM_AVISO.has(modo)) return recusa("fora_do_turno");

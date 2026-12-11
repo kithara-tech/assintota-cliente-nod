@@ -35,6 +35,7 @@ describeIntegracao("workspace do time: a pessoa do login de antes recebe o convi
         expect(c).toMatchObject({ workspace: "Leapy", origem: "convite" });
         const sid = await trx<{ id: string }[]>`insert into sessoes (tenant_id, pessoa_id, origem) values (${t.tenantId}, ${t.pessoaId}, 'web') returning id`;
         const entrou = await m.w.aceitar({ ...rafa, sid: sid[0]!.id }, { conviteId: c.id });
+        if ("pendente" in entrou && entrou.pendente) throw new Error("convite por e-mail não fica pendente");
         expect(entrou.tenantId).toBe(leapy.tenantId);
         expect((await m.w.estado(entrou.sessao.escopo)).membros.map((x) => x.email)).toContain(email);
       });

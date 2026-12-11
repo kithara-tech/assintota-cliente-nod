@@ -236,4 +236,106 @@ describe("o controlador", () => {
     await t.acoes["wsp-remover-sim"]!({ dataset: { id: "p-Rafa" } } as unknown as HTMLElement);
     await vi.waitFor(() => expect(t.estado().aviso).toBe("Você não tem permissão para isso neste workspace."));
   });
+
+  it("ADA-319: controlador de Segurança e pedidos pelo link envia alterações e trata erros de domínio", async () => {
+    const definirDominios = vi.fn(async (doms: readonly string[]) => {
+      if (doms.includes("gmail.com")) throw Object.assign(new ErroApi(400, "entrada_invalida", "Domínio público"), { motivo: "dominio_publico" });
+      return { dominiosPermitidos: doms, linkAprovacao: false, criacaoBots: "todos" as const, proativas: true, appsRestrito: false, appsPermitidos: [] };
+    });
+    const definirSeguranca = vi.fn(async () => ({
+      dominiosPermitidos: ["leapy.test"],
+      linkAprovacao: true,
+      criacaoBots: "admins" as const,
+      proativas: false,
+      appsRestrito: true,
+      appsPermitidos: ["slack"],
+    }));
+    const aprovarPedidoLink = vi.fn(async () => ({ ok: true as const, status: "ok" as const, pessoaId: "p-new" }));
+    const recusarPedidoLink = vi.fn(async () => ({ ok: true as const, status: "ok" as const, pessoaId: null }));
+    const { t } = montar(
+      api({
+        estado: async () => ({
+          ...dados(),
+          politicas: { dominiosPermitidos: ["leapy.test"], linkAprovacao: false, criacaoBots: "todos", proativas: true, appsRestrito: false, appsPermitidos: ["slack"] },
+        }),
+        definirDominios,
+        definirSeguranca,
+        aprovarPedidoLink,
+        recusarPedidoLink,
+      }),
+    );
+    await t.carregar();
+    await t.forms["wsp-dominio-adicionar"]!(form({ dominio: "@gmail.com" }));
+    expect(t.estado().erroDominio).toContain("domínio de e-mail público");
+
+    await t.forms["wsp-dominio-adicionar"]!(form({ dominio: "@acme.test" }));
+    await vi.waitFor(() => {
+      expect(definirDominios).toHaveBeenLastCalledWith(["leapy.test", "acme.test"]);
+      expect(t.estado().ocupado).toBe(false);
+    });
+    expect(t.estado().erroDominio).toBeNull();
+
+    await t.acoes["wsp-dominio-remover"]!({ dataset: { dominio: "leapy.test" } } as unknown as HTMLElement);
+    await vi.waitFor(() => {
+      expect(definirDominios).toHaveBeenLastCalledWith([]);
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.acoes["wsp-link-aprovacao"]!(document.body);
+    await vi.waitFor(() => {
+      expect(definirSeguranca).toHaveBeenLastCalledWith({ linkAprovacao: true });
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.change["wsp-criacao-bots"]!("admins", {} as HTMLSelectElement);
+    await vi.waitFor(() => {
+      expect(definirSeguranca).toHaveBeenLastCalledWith({ criacaoBots: "admins" });
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.acoes["wsp-proativas"]!(document.body);
+    await vi.waitFor(() => {
+      expect(definirSeguranca).toHaveBeenLastCalledWith({ proativas: false });
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.acoes["wsp-apps-restrito"]!(document.body);
+    await vi.waitFor(() => {
+      expect(definirSeguranca).toHaveBeenLastCalledWith({ appsRestrito: true });
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.acoes["wsp-app-alternar"]!({ dataset: { slug: "github" } } as unknown as HTMLElement);
+    await vi.waitFor(() => {
+      expect(definirSeguranca).toHaveBeenLastCalledWith({ appsPermitidos: ["slack", "github"], appsRestrito: true });
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.acoes["wsp-pedido-aprovar"]!({ dataset: { id: "ped-1" } } as unknown as HTMLElement);
+    await vi.waitFor(() => {
+      expect(aprovarPedidoLink).toHaveBeenCalledWith("ped-1");
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    await t.acoes["wsp-pedido-recusar"]!({ dataset: { id: "ped-2" } } as unknown as HTMLElement);
+    await vi.waitFor(() => {
+      expect(recusarPedidoLink).toHaveBeenCalledWith("ped-2");
+      expect(t.estado().ocupado).toBe(false);
+    });
+
+    // Todos os data-act / data-act-change / data-form emitidos por config-seguranca existem no controlador e no Design System limpo.
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const segSrc = readFileSync(resolve(process.cwd(), "web/telas/config-seguranca.ts"), "utf8");
+    expect(segSrc).not.toMatch(/\bbt pri\b|\.bt\.pri\b|classe:\s*["'`]pri\b|\bpri bt\b/);
+    expect(segSrc).not.toMatch(/tom:\s*[^,}\n]*"erro"/);
+    expect(segSrc).not.toContain("avisoDeEstado");
+    expect(segSrc).not.toContain("segmentado");
+    expect(segSrc).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    for (const m of segSrc.matchAll(/data-act="([^"]+)"/g)) expect(Object.keys(t.acoes)).toContain(m[1]);
+    for (const m of segSrc.matchAll(/data-act-change="([^"]+)"/g)) expect(Object.keys(t.change)).toContain(m[1]);
+    for (const m of segSrc.matchAll(/data-form="([^"]+)"/g)) expect(Object.keys(t.forms)).toContain(m[1]);
+    const { fraseDoEnvio } = await import("../../../../../web/lib/pessoas-workspace.ts");
+    expect(fraseDoEnvio("dominio_recusado")).toBe("não é de um domínio permitido neste workspace");
+  });
 });

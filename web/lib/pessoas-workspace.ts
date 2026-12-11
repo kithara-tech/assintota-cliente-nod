@@ -1,4 +1,4 @@
-import type { ConviteDto, EnvioDeConviteDto, EventoDto, WorkspaceAtualDto } from "../../src/contracts/workspace-time.ts";
+import type { ConviteDto, EnvioDeConviteDto, EventoDto, ModoCriacaoBotsDto, PedidoLinkDto, SegurancaWorkspaceDto, WorkspaceAtualDto } from "../../src/contracts/workspace-time.ts";
 import { fraseDoErroDoWorkspace, lerEmails } from "./workspaces.ts";
 
 /**
@@ -54,12 +54,16 @@ export type TelaPessoas = {
   endereco: { valor: string; problema: "formato" | "reservado" | "em_uso" | null } | null;
   excluindo: boolean;
   erroCampo: string | null;
+  /** ADA-319: rascunho e erro inline do controle de domínios em Segurança. */
+  campoDominio: string;
+  erroDominio: string | null;
 };
 
 export const TELA_PESSOAS_INICIAL: TelaPessoas = {
   dados: null, carregando: false, erro: null, aviso: null, papelConvite: "membro", campo: "", resultados: [], novos: [], enviando: false, convidando: false,
   menu: null, cancelados: [], removendo: null, posse: null, linkForm: null, copiado: false, historico: null, sair: null, ocupado: false,
   editando: null, endereco: null, excluindo: false, erroCampo: null,
+  campoDominio: "", erroDominio: null,
 };
 
 export type ApiDePessoas = {
@@ -76,6 +80,12 @@ export type ApiDePessoas = {
   passarPosse(pessoaId: string): Promise<{ ok: true }>;
   remover(pessoaId: string): Promise<{ ok: true; bots: number }>;
   dominio(ligar: boolean): Promise<{ dominio: string | null; ligado: boolean }>;
+  seguranca?(): Promise<SegurancaWorkspaceDto & { pedidosLink: PedidoLinkDto[] }>;
+  definirDominios?(dominios: readonly string[]): Promise<SegurancaWorkspaceDto>;
+  definirSeguranca?(o: { criacaoBots?: ModoCriacaoBotsDto; linkAprovacao?: boolean; proativas?: boolean; appsRestrito?: boolean; appsPermitidos?: readonly string[] }): Promise<SegurancaWorkspaceDto>;
+  pedidosLink?(): Promise<{ pedidos: PedidoLinkDto[] }>;
+  aprovarPedidoLink?(pedidoId: string): Promise<{ ok: true; status: "ok" | "ja_membro"; pessoaId: string | null }>;
+  recusarPedidoLink?(pedidoId: string): Promise<{ ok: true; status: "ok" | "ja_membro"; pessoaId: string | null }>;
 };
 
 export type DepsDePessoas = {
@@ -101,6 +111,7 @@ export function fraseDoEnvio(r: EnvioDeConviteDto["resultado"] | "invalido"): st
     case "ja_convidado": return "já tem um convite aberto";
     case "invalido": return "não parece um e-mail";
     case "nao_saiu": return "o e-mail não saiu; tente de novo";
+    case "dominio_recusado": return "não é de um domínio permitido neste workspace";
     default: return "enviado";
   }
 }
@@ -226,6 +237,59 @@ export function criarTelaPessoas(d: DepsDePessoas) {
   const dado = (el: HTMLElement, k: string): string => el.dataset[k] ?? "";
   const papelDe = (v: string): PapelConvite => (v === "admin" ? "admin" : "membro");
 
+  const criacaoBotsDe = (v: string): ModoCriacaoBotsDto => (v === "admins" || v === "desligado" ? v : "todos");
+  const limparDominio = (v: string): string => v.trim().toLowerCase().replace(/^@+/, "");
+
+  async function salvarSeguranca(o: { criacaoBots?: ModoCriacaoBotsDto; linkAprovacao?: boolean; proativas?: boolean; appsRestrito?: boolean; appsPermitidos?: readonly string[] }): Promise<void> {
+    await gravar(async (api) => {
+      if (!api.definirSeguranca) throw new Error("seguranca_indisponivel");
+      await api.definirSeguranca(o);
+    });
+  }
+
+  async function adicionarDominio(bruto: string): Promise<void> {
+    const api = d.api();
+    if (!api?.definirDominios || t.ocupado) return;
+    const novo = limparDominio(bruto);
+    if (!novo) { mudar({ campoDominio: "", erroDominio: "Digite um domínio como empresa.com.br." }); return; }
+    const atuais = t.dados?.politicas?.dominiosPermitidos ?? [];
+    if (atuais.includes(novo)) { mudar({ campoDominio: "", erroDominio: null }); return; }
+    mudar({ ocupado: true, aviso: null, erroDominio: null });
+    try {
+      await api.definirDominios([...atuais, novo]);
+      t = { ...t, ocupado: false, campoDominio: "", erroDominio: null };
+      await carregar();
+    } catch (e) {
+      mudar({
+        ocupado: false,
+        campoDominio: bruto,
+        erroDominio: fraseDoErroDoWorkspace(e, {
+          dominio_publico: "Esse é um domínio de e-mail público: não dá para usar como domínio corporativo.",
+          dominio_invalido: "Domínio inválido. Use o formato empresa.com.br.",
+          dominios_demais: "Limite de domínios atingido neste workspace.",
+          entrada_invalida: "Não deu para validar esse domínio.",
+        }),
+      });
+    }
+  }
+
+  async function removerDominio(dom: string): Promise<void> {
+    const atuais = t.dados?.politicas?.dominiosPermitidos ?? [];
+    const prox = atuais.filter((x) => x !== dom);
+    await gravar(async (api) => {
+      if (!api.definirDominios) throw new Error("seguranca_indisponivel");
+      await api.definirDominios(prox);
+    });
+  }
+
+  async function alternarAppPermitido(slugBruto: string): Promise<void> {
+    const slug = slugBruto.trim().toLowerCase();
+    if (!slug) return;
+    const atuais = t.dados?.politicas?.appsPermitidos ?? [];
+    const prox = atuais.includes(slug) ? atuais.filter((x) => x !== slug) : [...atuais, slug];
+    await salvarSeguranca({ appsPermitidos: prox, appsRestrito: true });
+  }
+
   const acoes: Record<string, (el: HTMLElement) => Promise<void> | void> = {
     "wsp-menu": (el) => mudar({ menu: t.menu === dado(el, "id") ? null : dado(el, "id"), removendo: null, posse: null }),
     "wsp-reenviar": async (el) => {
@@ -289,6 +353,26 @@ export function criarTelaPessoas(d: DepsDePessoas) {
     "wsp-excluir-abrir": () => mudar({ excluindo: true, erroCampo: null }),
     "wsp-excluir-cancelar": () => mudar({ excluindo: false, erroCampo: null }),
     "wsp-reler": () => void carregar(),
+    "wsp-link-aprovacao": () => void salvarSeguranca({ linkAprovacao: !(t.dados?.politicas?.linkAprovacao ?? false) }),
+    "wsp-proativas": () => void salvarSeguranca({ proativas: !(t.dados?.politicas?.proativas ?? true) }),
+    "wsp-apps-restrito": () => void salvarSeguranca({ appsRestrito: !(t.dados?.politicas?.appsRestrito ?? false) }),
+    "wsp-app-alternar": (el) => { const slug = el.dataset.slug ?? ""; if (slug) void alternarAppPermitido(slug); },
+    "wsp-dominio-remover": (el) => { const dom = el.dataset.dominio ?? ""; if (dom) void removerDominio(dom); },
+    "wsp-pedido-aprovar": (el) => {
+      const pedidoId = dado(el, "id");
+      if (!pedidoId) return;
+      void gravar(async (api) => {
+        if (!api.aprovarPedidoLink) throw new Error("seguranca_indisponivel");
+        try {
+          await api.aprovarPedidoLink(pedidoId);
+        } catch (e) {
+          const dados = await api.estado().catch(() => null);
+          if (dados) t = { ...t, dados };
+          throw e;
+        }
+      });
+    },
+    "wsp-pedido-recusar": (el) => { const pedidoId = dado(el, "id"); if (pedidoId) void gravar(async (api) => { if (!api.recusarPedidoLink) throw new Error("seguranca_indisponivel"); await api.recusarPedidoLink(pedidoId); }); },
   };
 
   const change: Record<string, (valor: string, el: HTMLSelectElement) => Promise<void> | void> = {
@@ -297,6 +381,7 @@ export function criarTelaPessoas(d: DepsDePessoas) {
     "wsp-link-dias": (v) => { t = { ...t, linkForm: { ...(t.linkForm ?? { dias: 7, limite: 10 }), dias: Number(v) || 7 } }; },
     "wsp-link-limite": (v) => { t = { ...t, linkForm: { ...(t.linkForm ?? { dias: 7, limite: 10 }), limite: Number(v) || 10 } }; },
     "wsp-sucessor": (v) => { t = { ...t, sair: { sucessor: v || null } }; },
+    "wsp-criacao-bots": (v) => void salvarSeguranca({ criacaoBots: criacaoBotsDe(v) }),
   };
 
   const forms: Record<string, (form: HTMLFormElement) => Promise<void>> = {
@@ -304,6 +389,7 @@ export function criarTelaPessoas(d: DepsDePessoas) {
     "wsp-salvar-nome": (form) => salvarCampo("nome", String(new FormData(form).get("nome") ?? "")),
     "wsp-salvar-endereco": (form) => salvarCampo("endereco", String(new FormData(form).get("endereco") ?? "")),
     "wsp-excluir": (form) => excluir(String(new FormData(form).get("confirmacao") ?? "")),
+    "wsp-dominio-adicionar": (form) => adicionarDominio(String(new FormData(form).get("dominio") ?? "")),
   };
 
   return {

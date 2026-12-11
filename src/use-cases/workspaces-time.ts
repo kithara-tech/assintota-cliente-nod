@@ -1,7 +1,17 @@
 import type { EnviadorEmail } from "../adapters/email/enviador.ts";
-import type { ContaNoSeletorDto, ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, PreviaConviteDto, SeletorDto, WorkspaceAtualDto } from "../contracts/workspace-time.ts";
+import type { ContaNoSeletorDto, ConviteDto, EnvioDeConviteDto, EventoDto, LinkDto, PedidoLinkDto, PreviaConviteDto, SegurancaWorkspaceDto, SeletorDto, WorkspaceAtualDto } from "../contracts/workspace-time.ts";
 import type { PayloadMensagem } from "../contracts/mensagem.ts";
 import { ErroDeDominio } from "../domain/erro.ts";
+import {
+  emailPermitidoNoWorkspace,
+  fraseEventoSeguranca,
+  lerListaDeAppsPermitidos,
+  lerListaDeDominios,
+  lerModoCriacaoBots,
+  textoDecisaoPedidoLink,
+  textoPedidoLinkParaAdmin,
+  textoPedidoLinkPendente,
+} from "../domain/workspace-seguranca.ts";
 import {
   DIA_MS,
   emailDeConvite,
@@ -82,6 +92,15 @@ const invalido = (cause: string) => new ErroDeDominio("entrada_invalida", { caus
 const naoEncontrado = (cause: string) => new ErroDeDominio("nao_encontrado", { cause });
 const estadoInvalido = (cause: string) => new ErroDeDominio("estado_invalido", { cause });
 
+/** Recusa explícita por domínio fora da allowlist do workspace; transporta apenas os domínios configurados. */
+export class ErroDominioWorkspace extends ErroDeDominio {
+  readonly dominiosPermitidos: readonly string[];
+  constructor(dominiosPermitidos: readonly string[]) {
+    super("nao_permitido", { cause: "dominio_nao_permitido" });
+    this.dominiosPermitidos = [...dominiosPermitidos];
+  }
+}
+
 /** O código das funções do dono vira o erro da tabela fixa (erros.ts); a causa vai só ao log e à tela que a conhece. */
 function erroDoCodigo(codigo: string): ErroDeDominio {
   switch (codigo) {
@@ -95,6 +114,14 @@ function erroDoCodigo(codigo: string): ErroDeDominio {
       return estadoInvalido("dominio_em_uso");
     case "dominio_publico":
       return invalido("dominio_publico");
+    case "ja_resolvido":
+      return estadoInvalido("ja_resolvido");
+    case "vencido":
+      return estadoInvalido("vencido");
+    case "esgotado":
+      return estadoInvalido("esgotado");
+    case "link_invalido":
+      return estadoInvalido("link_invalido");
     case "precisa_sucessor":
       return invalido("precisa_sucessor");
     case "sozinho":
@@ -306,12 +333,18 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
         if (!dados || dados.excluido) throw naoEncontrado("workspace");
         const papel = await papelDe(trx, escopo);
         const membros = await ws.membrosDoWorkspace(trx, escopo.tenantId);
+        const seg = await ws.segurancaDoWorkspace(trx, escopo.tenantId);
         const gestao = gere(papel) && !dados.pessoal;
         const agora = d.agora();
         const abertos = gestao ? await ws.convitesDoWorkspace(trx, escopo.tenantId) : [];
         const convites: ConviteDto[] = abertos.filter((c) => c.tipo === "email").map((c) => ({ id: c.id, email: c.email!, papel: c.papel, criadoEm: c.criadoEm, expiraEm: c.expiraEm, vencido: c.expiraEm <= agora, pedido: c.pedidoEm !== null, reenviadoEm: c.reenviadoEm }));
         const l = abertos.find((c) => c.tipo === "link");
         const link: LinkDto | null = l ? { id: l.id, url: linkDo(tokenDo(l.id, l.expiraEm)), papel: l.papel, expiraEm: l.expiraEm, limite: l.limite ?? 0, usos: l.usos, vencido: l.expiraEm <= agora } : null;
+        const pedidosLink: PedidoLinkDto[] = gestao
+          ? (await ws.pedidosLinkAbertos(trx, escopo.tenantId)).map((p) => ({
+              id: p.id, nome: p.nome, iniciais: p.iniciais, email: p.email, papel: p.papel, criadoEm: p.criadoEm,
+            }))
+          : [];
         const conta = await contas.contaDaPessoa(trx, escopo);
         const meuDominio = conta ? conta.email.split("@")[1] ?? null : null;
         return {
@@ -326,7 +359,16 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
           membros: membros.map((m) => ({ ...m, voce: m.pessoaId === escopo.pessoaId })),
           convites,
           link,
-          pedidos: convites.filter((c) => c.pedido).length,
+          pedidos: convites.filter((c) => c.pedido).length + pedidosLink.length,
+          pedidosLink,
+          politicas: {
+            dominiosPermitidos: seg.dominiosPermitidos,
+            criacaoBots: seg.criacaoBots,
+            linkAprovacao: seg.linkAprovacao,
+            proativas: seg.proativas,
+            appsRestrito: seg.appsRestrito,
+            appsPermitidos: seg.appsPermitidos,
+          },
         };
       });
     },
@@ -342,12 +384,17 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
       const emails: { para: string; link: string; expiraEm: number }[] = [];
       const { envios, workspace, quem } = await d.transacao(async (trx) => {
         const { dados } = await exigirGestao(trx, escopo);
+        const seg = await ws.segurancaDoWorkspace(trx, escopo.tenantId);
         const conta = await contaDe(trx, escopo);
         if ((await ws.convitesDaContaNoDia(trx, conta.id)) + validos.length > MAX_CONVITES_POR_DIA) throw new ErroDeDominio("limite_atingido", { cause: "convites por dia" });
         const eu = await ws.nomeDaPessoa(trx, escopo);
         const membros = new Set((await ws.membrosDoWorkspace(trx, escopo.tenantId)).map((m) => m.email).filter(Boolean));
         const lista: EnvioDeConviteDto[] = [];
         for (const email of validos) {
+          if (!emailPermitidoNoWorkspace(email, seg.dominiosPermitidos)) {
+            lista.push({ email, resultado: "dominio_recusado" });
+            continue;
+          }
           if (membros.has(email)) {
             lista.push({ email, resultado: "ja_membro" });
             continue;
@@ -480,15 +527,28 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
         if (!dados || dados.excluido || dados.pessoal) return { estado: "invalido" as const };
         const quem = (await ws.nomeDaPessoa(trx, { tenantId: c.tenantId, pessoaId: c.criadoPor }))?.nome ?? "Alguém";
         const estado = c.expiraEm <= d.agora() ? "vencido" : c.tipo === "link" && c.usos >= (c.limite ?? 0) ? "esgotado" : "aberto";
-        return { estado, workspace: dados.nome, quem, papel: c.papel, expiraEm: c.expiraEm, tipo: c.tipo, pedido: c.pedidoEm !== null };
+        const seg = estado === "aberto" ? await ws.segurancaDoWorkspace(trx, c.tenantId) : null;
+        return {
+          estado,
+          workspace: dados.nome,
+          quem,
+          papel: c.papel,
+          expiraEm: c.expiraEm,
+          tipo: c.tipo,
+          pedido: c.pedidoEm !== null,
+          ...(seg ? { linkAprovacao: c.tipo === "link" && seg.linkAprovacao, dominiosPermitidos: seg.dominiosPermitidos } : {}),
+        };
       });
     },
 
     /**
      * Entrar (251): pelo token do link ou do e-mail, pelo id do convite (a mensagem do Nod e o seletor) ou pelo domínio
-     * da empresa (`dominio:<tenant>`). Entra, avisa quem convidou e abre o workspace neste aparelho.
+     * da empresa (`dominio:<tenant>`). Confere domínios permitidos (ADA-319) e aprovação pendente para link quando ligada.
      */
-    async aceitar(q: Quem, e: { token?: unknown; conviteId?: unknown }): Promise<ComSessao<{ tenantId: string; workspace: string; novo: boolean }>> {
+    async aceitar(
+      q: Quem,
+      e: { token?: unknown; conviteId?: unknown },
+    ): Promise<ComSessao<{ tenantId: string; workspace: string; novo: boolean; pendente?: false }> | { pendente: true; tenantId: string; workspace: string; pedidoId: string; mensagem: string }> {
       const { escopo } = exigirSessao(q);
       const avisos: Aviso[] = [];
       const r = await d.transacao(async (trx) => {
@@ -501,20 +561,74 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
         let quemConvidou: string | null = null;
         if (typeof e.conviteId === "string" && e.conviteId.startsWith("dominio:")) {
           const tenantId = e.conviteId.slice("dominio:".length);
+          if (!UUID.test(tenantId)) throw naoEncontrado("convite");
+          const jaMembro = await ws.pessoaDaContaNoTenant(trx, conta.id, tenantId);
+          if (!jaMembro) {
+            const seg = await ws.segurancaDoWorkspace(trx, tenantId);
+            if (!emailPermitidoNoWorkspace(conta.email, seg.dominiosPermitidos)) {
+              throw new ErroDominioWorkspace(seg.dominiosPermitidos);
+            }
+          }
           const x = await ws.entrarPorDominio(trx, { contaId: conta.id, tenantId, nome, iniciais });
           if (x.status === "invalido" || !x.pessoaId) throw naoEncontrado("convite");
           destino = { tenantId, pessoaId: x.pessoaId };
           novo = x.status === "ok";
         } else {
           let hash: Buffer;
-          if (typeof e.token === "string" && /^[A-Za-z0-9_-]{20,100}$/.test(e.token)) hash = hashDo(e.token);
-          else if (typeof e.conviteId === "string" && UUID.test(e.conviteId)) {
+          let conviteAlvo: RepoWs.Convite | null = null;
+          if (typeof e.token === "string" && /^[A-Za-z0-9_-]{20,100}$/.test(e.token)) {
+            hash = hashDo(e.token);
+            conviteAlvo = await ws.convitePorHash(trx, hash);
+          } else if (typeof e.conviteId === "string" && UUID.test(e.conviteId)) {
             // Pelo id, só o convite por e-mail (a mensagem do Nod e o seletor): o do link vale só com o token, senão
             // quem soubesse o id do link entraria sem ele.
             const c = await ws.convitePorId(trx, e.conviteId);
             if (!c || c.tipo !== "email") throw naoEncontrado("convite");
+            conviteAlvo = c;
             hash = hashDo(tokenDo(c.id, c.expiraEm));
           } else throw invalido("convite");
+
+          if (conviteAlvo && conviteAlvo.estado === "aberto") {
+            const jaMembro = await ws.pessoaDaContaNoTenant(trx, conta.id, conviteAlvo.tenantId);
+            if (!jaMembro) {
+              if (conviteAlvo.tipo === "email" && conviteAlvo.email !== conta.email) throw naoPermitido("outro_email");
+              if (conviteAlvo.expiraEm <= d.agora()) throw estadoInvalido("vencido");
+              if (conviteAlvo.tipo === "link" && conviteAlvo.usos >= (conviteAlvo.limite ?? 0)) throw estadoInvalido("esgotado");
+              const dadosAlvo = await ws.dadosDoWorkspace(trx, conviteAlvo.tenantId);
+              if (!dadosAlvo || dadosAlvo.excluido || dadosAlvo.pessoal) throw naoEncontrado("convite");
+              const seg = await ws.segurancaDoWorkspace(trx, conviteAlvo.tenantId);
+              if (!emailPermitidoNoWorkspace(conta.email, seg.dominiosPermitidos)) {
+                throw new ErroDominioWorkspace(seg.dominiosPermitidos);
+              }
+              if (conviteAlvo.tipo === "link" && seg.linkAprovacao) {
+                const req = await ws.pedirEntradaPorLink(trx, { hash, contaId: conta.id, nome, iniciais });
+                if (req.status === "vencido") throw estadoInvalido("vencido");
+                if (req.status === "esgotado") throw estadoInvalido("esgotado");
+                if (req.status === "dominio_recusado") throw new ErroDominioWorkspace(seg.dominiosPermitidos);
+                if (req.status === "pendente" || req.status === "ja_pendente") {
+                  if (req.status === "pendente") {
+                    const membros = await ws.membrosDoWorkspace(trx, conviteAlvo.tenantId);
+                    const texto = textoPedidoLinkParaAdmin({ quem: nomeParaOsOutros(nome, conta.email), workspace: dadosAlvo.nome });
+                    for (const adm of membros.filter((m) => gere(m.papel))) {
+                      avisos.push({
+                        escopo: { tenantId: conviteAlvo.tenantId, pessoaId: adm.pessoaId },
+                        texto,
+                        payload: { kind: "workspace", tipo: "pedido_link", workspace: dadosAlvo.nome, tenantId: conviteAlvo.tenantId, pedidoId: req.pedidoId! },
+                      });
+                    }
+                  }
+                  return {
+                    pendente: true as const,
+                    tenantId: conviteAlvo.tenantId,
+                    workspace: dadosAlvo.nome,
+                    pedidoId: req.pedidoId!,
+                    mensagem: textoPedidoLinkPendente(dadosAlvo.nome),
+                  };
+                }
+              }
+            }
+          }
+
           const x = await ws.aceitarConvite(trx, { hash, contaId: conta.id, nome, iniciais });
           if (x.status === "vencido") throw estadoInvalido("vencido");
           if (x.status === "esgotado") throw estadoInvalido("esgotado");
@@ -546,7 +660,7 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
         if (novo) await ws.herdarApresentacao(trx, escopo, destino, d.agora());
         await ws.marcarUso(trx, destino);
         const s = await d.trocar(trx, q, destino);
-        return { tenantId: destino.tenantId, workspace, novo, ...s };
+        return { tenantId: destino.tenantId, workspace, novo, pendente: false as const, ...s };
       });
       await avisarDepois(avisos);
       return r;
@@ -750,6 +864,131 @@ export function servicoWorkspaces(d: DepsWorkspaces) {
       });
     },
 
+    // ------------------------------------------------------------------------------------------ Segurança (ADA-319)
+
+    async seguranca(escopo: Escopo): Promise<SegurancaWorkspaceDto & { pedidosLink: PedidoLinkDto[] }> {
+      return d.transacao(async (trx) => {
+        await exigirGestao(trx, escopo);
+        const [seg, pedidos] = await Promise.all([
+          ws.segurancaDoWorkspace(trx, escopo.tenantId),
+          ws.pedidosLinkAbertos(trx, escopo.tenantId),
+        ]);
+        return {
+          ...seg,
+          pedidosLink: pedidos.map((p) => ({
+            id: p.id, nome: p.nome, iniciais: p.iniciais, email: p.email, papel: p.papel, criadoEm: p.criadoEm,
+          })),
+        };
+      });
+    },
+
+    async definirDominios(escopo: Escopo, e: { dominios?: unknown }): Promise<SegurancaWorkspaceDto> {
+      if (!Array.isArray(e.dominios) || !e.dominios.every((x) => typeof x === "string")) throw invalido("dominios");
+      const parsed = lerListaDeDominios(e.dominios);
+      if (parsed.excesso) throw invalido("dominios_demais");
+      if (parsed.invalidos.length > 0) {
+        const pub = parsed.invalidos.some((i) => i.motivo === "dominio_publico");
+        throw invalido(pub ? "dominio_publico" : "dominio_invalido");
+      }
+      return d.transacao(async (trx) => {
+        await exigirGestao(trx, escopo);
+        const status = await ws.definirDominiosWorkspace(trx, escopo, parsed.validos);
+        if (status !== "ok") throw erroDoCodigo(status);
+        return ws.segurancaDoWorkspace(trx, escopo.tenantId);
+      });
+    },
+
+    async definirSeguranca(
+      escopo: Escopo,
+      e: { criacaoBots?: unknown; linkAprovacao?: unknown; proativas?: unknown; appsRestrito?: unknown; appsPermitidos?: unknown },
+    ): Promise<SegurancaWorkspaceDto> {
+      if (
+        e.criacaoBots === undefined &&
+        e.linkAprovacao === undefined &&
+        e.proativas === undefined &&
+        e.appsRestrito === undefined &&
+        e.appsPermitidos === undefined
+      ) {
+        throw invalido("seguranca");
+      }
+      const criacaoBots = e.criacaoBots === undefined ? null : lerModoCriacaoBots(e.criacaoBots);
+      if (e.criacaoBots !== undefined && !criacaoBots) throw invalido("criacao_bots");
+      if (e.linkAprovacao !== undefined && typeof e.linkAprovacao !== "boolean") throw invalido("link_aprovacao");
+      if (e.proativas !== undefined && typeof e.proativas !== "boolean") throw invalido("proativas");
+      if (e.appsRestrito !== undefined && typeof e.appsRestrito !== "boolean") throw invalido("apps_restrito");
+      const apps = e.appsPermitidos === undefined ? null : lerListaDeAppsPermitidos(e.appsPermitidos);
+      if (e.appsPermitidos !== undefined && apps === null) throw invalido("apps_permitidos");
+      return d.transacao(async (trx) => {
+        await exigirGestao(trx, escopo);
+        const status = await ws.definirSegurancaWorkspace(trx, escopo, {
+          criacaoBots,
+          linkAprovacao: e.linkAprovacao === undefined ? null : (e.linkAprovacao as boolean),
+          proativas: e.proativas === undefined ? null : (e.proativas as boolean),
+          appsRestrito: e.appsRestrito === undefined ? null : (e.appsRestrito as boolean),
+          appsPermitidos: apps,
+        });
+        if (status !== "ok") throw erroDoCodigo(status);
+        return ws.segurancaDoWorkspace(trx, escopo.tenantId);
+      });
+    },
+
+    async pedidosLink(escopo: Escopo): Promise<PedidoLinkDto[]> {
+      return d.transacao(async (trx) => {
+        await exigirGestao(trx, escopo);
+        const pedidos = await ws.pedidosLinkAbertos(trx, escopo.tenantId);
+        return pedidos.map((p) => ({
+          id: p.id, nome: p.nome, iniciais: p.iniciais, email: p.email, papel: p.papel, criadoEm: p.criadoEm,
+        }));
+      });
+    },
+
+    async decidirPedidoLink(escopo: Escopo, pedidoId: string, aprovar: boolean): Promise<{ ok: true; status: "ok" | "ja_membro"; pessoaId: string | null }> {
+      if (!UUID.test(pedidoId)) throw naoEncontrado("pedido");
+      const avisos: Aviso[] = [];
+      const r = await d.transacao(async (trx): Promise<
+        | { tipo: "encerrado_dominio"; dominios: readonly string[] }
+        | { tipo: "encerrado_codigo"; codigo: string }
+        | { tipo: "decidido"; resposta: { ok: true; status: "ok" | "ja_membro"; pessoaId: string | null } }
+      > => {
+        const { dados } = await exigirGestao(trx, escopo);
+        const res = await ws.decidirPedidoLink(trx, escopo, pedidoId, aprovar);
+        if (res.status === "dominio_recusado") {
+          const seg = await ws.segurancaDoWorkspace(trx, escopo.tenantId);
+          return { tipo: "encerrado_dominio", dominios: seg.dominiosPermitidos };
+        }
+        if (res.status === "invalido" || res.status === "vencido" || res.status === "esgotado") {
+          return { tipo: "encerrado_codigo", codigo: res.status === "invalido" ? "link_invalido" : res.status };
+        }
+        if (res.status === "nao_encontrado") throw naoEncontrado("pedido");
+        if (res.status !== "ok" && res.status !== "ja_membro") throw erroDoCodigo(res.status);
+        const eu = await ws.nomeDaPessoa(trx, escopo);
+        const quem = eu?.exibicao ?? "Um admin";
+        const onde = res.contaId ? await ondeAvisar(trx, res.contaId, escopo.tenantId) : null;
+        if (res.status === "ok") {
+          if (onde) {
+            avisos.push({
+              escopo: onde,
+              texto: textoDecisaoPedidoLink({ workspace: dados.nome, quem, aprovado: aprovar }),
+              payload: { kind: "workspace", tipo: "pedido_link", workspace: dados.nome, tenantId: escopo.tenantId, pedidoId },
+            });
+          }
+          if (aprovar && res.pessoaId) {
+            if (onde) await ws.herdarApresentacao(trx, onde, { tenantId: escopo.tenantId, pessoaId: res.pessoaId }, d.agora());
+            avisos.push({
+              escopo: { tenantId: escopo.tenantId, pessoaId: res.pessoaId },
+              texto: textoDeBoasVindas({ workspace: dados.nome, criou: false, papel: res.papel ?? "membro", quem }),
+              payload: { kind: "workspace", tipo: "entrou", workspace: dados.nome, tenantId: escopo.tenantId },
+            });
+          }
+        }
+        return { tipo: "decidido", resposta: { ok: true, status: res.status as "ok" | "ja_membro", pessoaId: res.pessoaId } };
+      });
+      if (r.tipo === "encerrado_dominio") throw new ErroDominioWorkspace(r.dominios);
+      if (r.tipo === "encerrado_codigo") throw erroDoCodigo(r.codigo);
+      await avisarDepois(avisos);
+      return r.resposta;
+    },
+
     /** Laço de fundo (escopo do Marlon, 01/12): o lembrete do convite pendente sai uma vez, 3 dias depois. */
     async lembrarPendentes(max = 50): Promise<number> {
       const avisos: Aviso[] = [];
@@ -780,6 +1019,9 @@ const ROTULO = (p: Papel | null) => (p ? ROTULO_PAPEL[p].toLowerCase() : "membro
 
 /** Uma frase por evento (254 J6-1). */
 export function fraseDoEvento(ev: RepoWs.Evento, nomes: Map<string, string>): string {
+  const atorSeg = (ev.atorId && nomes.get(ev.atorId)) || (ev.tipo === "pedido_link_criado" ? (ev.detalhe ?? ev.alvoEmail) : null) || "Alguém";
+  const seg = fraseEventoSeguranca(ev.tipo, atorSeg, ev.detalhe);
+  if (seg) return seg;
   const ator = (ev.atorId && nomes.get(ev.atorId)) || "Alguém";
   const alvo = (ev.alvoId && nomes.get(ev.alvoId)) || ev.alvoEmail || "alguém";
   switch (ev.tipo) {

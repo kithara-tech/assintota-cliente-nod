@@ -117,6 +117,7 @@ const FRASE_DO_MOTIVO: Readonly<Record<string, string>> = {
   destino_terminal: "Roda algo no seu Mac",
   gate_de_rotina: "Rotina sem permissão para isso",
   fora_do_catalogo: "Fora do que o bot pode usar",
+  app_bloqueado_workspace: "Bloqueado pelo admin do workspace",
   sem_plano: "Sem permissão carregada no turno",
   acao_arriscada: "Ação arriscada",
   toca_credencial: "Toca uma credencial",

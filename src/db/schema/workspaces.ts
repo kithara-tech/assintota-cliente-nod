@@ -8,12 +8,18 @@ export const WORKSPACES = {
     membros: ["SELECT"],
     convites: ["INSERT", "SELECT"],
     eventos_workspace: ["INSERT", "SELECT"],
+    workspace_dominios_permitidos: ["SELECT"],
+    workspace_apps_permitidos: ["SELECT"],
+    workspace_pedidos_link: ["SELECT"],
   } as Readonly<Record<string, readonly string[]>>,
   /** UPDATE só de coluna: o estado do convite, o lembrete, o reenvio (token e validade novos) e o pedido de outro. */
   colunasAtualizaveis: {
     convites: ["estado", "expira_em", "lembrete_em", "pedido_em", "reenviado_em", "resolvido_em", "token_hash"],
     membros: [],
     eventos_workspace: [],
+    workspace_dominios_permitidos: [],
+    workspace_apps_permitidos: [],
+    workspace_pedidos_link: [],
   } as Readonly<Record<string, readonly string[]>>,
   /** As funções do dono que o nod_app executa (SECURITY DEFINER, search_path fixo). */
   funcoes: [
@@ -29,6 +35,11 @@ export const WORKSPACES = {
     "nod_excluir_workspace(uuid, uuid, text)",
     "nod_ligar_dominio(uuid, uuid, boolean)",
     "nod_dominio_do_workspace(uuid)",
+    "nod_seguranca_workspace(uuid)",
+    "nod_definir_dominios_workspace(uuid, uuid, text[])",
+    "nod_definir_seguranca_workspace(uuid, uuid, text, boolean, boolean, boolean, text[])",
+    "nod_pedir_entrada_link(bytea, uuid, text, text)",
+    "nod_decidir_pedido_link(uuid, uuid, uuid, boolean)",
   ],
   /** Só as funções acima chamam esta (sem GRANT para o nod_app). */
   interna: "nod_ligar_conta_ao_workspace(uuid, uuid, text, text, text)",

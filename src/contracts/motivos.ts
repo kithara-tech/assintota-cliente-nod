@@ -16,7 +16,7 @@ export const MOTIVOS_NEGACAO = [
   "parada_ativa",
   "args_invalidos",
   "falha_tecnica",
-  "timeout_transporte",
+  "timeout_transporte", "app_bloqueado_workspace",
 ] as const;
 export type MotivoNegacao = (typeof MOTIVOS_NEGACAO)[number];
 

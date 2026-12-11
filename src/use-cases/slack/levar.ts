@@ -6,6 +6,7 @@ import { avisoDoPerfilSlack } from "../../domain/slack/perfil-do-turno.ts";
 import { podePassar, textoDoEstado } from "../../domain/slack/estado-instalacao.ts";
 import { cunharTokenSlack } from "../../services/token-slack.ts";
 import { agenteVisivel } from "../apoio-l7.ts";
+import { exigirCriacaoOuCompartilhamentoBot } from "../politica-workspace.ts";
 import type { CasoDeUso } from "../tipos.ts";
 import { revogarSegredosDoBot } from "./segredos.ts";
 
@@ -27,6 +28,7 @@ export const reservarAppSlack: CasoDeUso<EntradaReservarApp, SaidaReservarApp> =
   if (!slackDisponivel(input.modo)) throw new ErroDeDominio("slack_so_compartilhado");
   const agente = await agenteVisivel(deps.repos, input.agenteId);
   if (agente.ownerId !== deps.escopo.pessoaId) throw new ErroDeDominio("nao_permitido", { cause: "o bot é de outra pessoa" });
+  await exigirCriacaoOuCompartilhamentoBot(deps, "compartilhamento_bots_bloqueado");
   const vivo = await deps.repos.slack.appVivoDoAgente(agente.id);
   // Um app que ainda vale é devolvido como está (levar de novo é idempotente); o que morreu dá lugar a um novo.
   // `criando` velho é o que sobrou de um levar que caiu no meio (o servidor reiniciou antes do Slack responder): recomeça.

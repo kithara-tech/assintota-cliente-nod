@@ -111,6 +111,9 @@ const ISENCOES_DE_ACOES_NOVAS: Readonly<Record<string, string>> = {
   "workspace.entrar": "NOD-409",
   "workspace.trocar": "NOD-409",
   "workspace.desligar_link": "NOD-409",
+  // ADA-319: aprovar/recusar pedido de entrada por link só leva o :id na URL (sem corpo); o fuzz não semeia pedidos de link.
+  "workspace.aprovar_pedido_link": "NOD-409",
+  "workspace.recusar_pedido_link": "NOD-409",
   // Sair pede um workspace onde a pessoa do fuzz não seja a única dona e um Pessoal para onde levar os bots; sem isso a
   // ação só devolve 403 (último dono) ou 404. Na semente 775647035 (head 44e0a87a8 do PR #427) nenhum servidor passou disso.
   "workspace.sair": "NOD-409",

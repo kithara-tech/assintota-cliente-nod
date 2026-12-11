@@ -86,6 +86,7 @@ import { navegadorPreferenciasRepo, navegadorTarefasRepo } from "./navegador.rep
 import { seuComputadorAppsRepo } from "./seu-computador.repo.ts";
 import { cofreLoginsRepo } from "./cofre-logins.repo.ts";
 import { cofreRepo } from "./cofre.repo.ts";
+import { segurancaWorkspaceRepo } from "./seguranca-workspace.repo.ts";
 
 /** Os 24 repositórios sobre a MESMA conexão/transação e o MESMO escopo (Práticas §1). */
 export function criarRepos(conn: Conn, escopo: Escopo): Repos {
@@ -181,6 +182,7 @@ export function criarRepos(conn: Conn, escopo: Escopo): Repos {
     onboarding: onboardingRepo(conn, escopo),
     perfil: perfilRepo(conn, escopo),
     nativasIdempotencia: nativasIdempotenciaRepo(conn, escopo),
+    segurancaWorkspace: segurancaWorkspaceRepo(conn, escopo),
   };
 }
 

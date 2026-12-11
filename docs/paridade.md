@@ -2,7 +2,7 @@
 
 <!-- Gerado por `npm run paridade` a partir de src/domain/acoes/ (NOD-391, ADR-135). Não edite à mão: a catraca (tests/conformidade/paridade.test.ts) compara. -->
 
-Ações de pessoa que mudam algo: **274**, mais 3 só de leitura. No chat: **95 vivas**, 9 parciais, 117 faltando e 56 que nunca vão para o chat. Piso de vivas: 95.
+Ações de pessoa que mudam algo: **278**, mais 3 só de leitura. No chat: **99 vivas**, 9 parciais, 117 faltando e 56 que nunca vão para o chat. Piso de vivas: 99.
 
 Estados: **vivo** = o chat faz pelo mesmo executor da tela, com teste de contrato; **parcial** = o chat faz, mas diverge ou falta parâmetro; **falta** = a onda dona ainda vai ligar; **nunca** = exceção escrita.
 
@@ -467,6 +467,10 @@ Estados: **vivo** = o chat faz pelo mesmo executor da tela, com teste de contrat
 | `workspace.passar_posse` | Passar ou assumir a posse do workspace | pessoa_confirma | falta (NOD-395) | `POST ^\/workspace\/membros\/(?<pid>[^/]+)\/posse$` |
 | `workspace.remover_membro` | Remover alguém do workspace | arriscada | falta (NOD-395) | `POST ^\/workspace\/membros\/(?<pid>[^/]+)\/remover$` |
 | `workspace.dominio` | Ligar ou desligar a entrada pelo domínio da empresa | arriscada | falta (NOD-395) | `POST ^\/workspace\/dominio$` |
+| `workspace.seguranca` | Definir políticas de segurança e apps permitidos no workspace | muda | vivo (`gerir_workspace`) | `PUT ^\/workspace\/seguranca$` |
+| `workspace.dominios` | Definir domínios de e-mail permitidos no workspace | muda | vivo (`gerir_workspace`) | `PUT ^\/workspace\/seguranca\/dominios$` |
+| `workspace.aprovar_pedido_link` | Aprovar pedido pendente de entrada por link | muda | vivo (`gerir_workspace`) | `POST ^\/workspace\/link\/pedidos\/(?<id>[^/]+)\/aprovar$` |
+| `workspace.recusar_pedido_link` | Recusar pedido pendente de entrada por link | muda | vivo (`gerir_workspace`) | `POST ^\/workspace\/link\/pedidos\/(?<id>[^/]+)\/recusar$` |
 
 ## O que cada onda leva
 

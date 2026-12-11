@@ -12,6 +12,7 @@ import { proximaVoz } from "../domain/vozes.ts";
 import { autoriaDoAgente } from "./registrar-negacao.ts";
 import { redigir } from "../domain/redacao.ts";
 import { autoriaPessoa, evento } from "./autoria-evento.ts";
+import { exigirCriacaoOuCompartilhamentoBot } from "./politica-workspace.ts";
 import type { CasoDeUso } from "./tipos.ts";
 
 /** EMENDA 17: nome opcional; ausente → 'Novo agente' e o modelo propõe pelo atualizar_perfil. Mora no domínio (criar_bots o recusa). */
@@ -68,6 +69,7 @@ async function jaCriado(deps: Parameters<typeof criarAgente>[0], id: string): Pr
  * de sistema 'agente-nasceu'. Sem acessos, sem rotina, sem memória — nada é concedido aqui.
  */
 export const criarAgente: CasoDeUso<EntradaCriarAgente, SaidaCriarAgente> = async (deps, input) => {
+  await exigirCriacaoOuCompartilhamentoBot(deps, input.dono === "empresa" ? "compartilhamento_bots_bloqueado" : "criacao_bots_bloqueada");
   // ADR-081: "Nod" é o nome do bot fixo; outro bot com esse nome confundiria o pedido por nome (gerir_bots, pedir_a_bot).
   if (typeof input.nome === "string" && nomeReservadoAoNod(input.nome)) throw new ErroDeDominio("entrada_invalida", { cause: "nome reservado ao Nod" });
   return criarAgenteSemReserva(deps, input);

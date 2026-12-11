@@ -36,6 +36,11 @@ export const EXCECOES: Record<string, string> = {
   membros: "papel de cada pessoa no workspace (0191, ADR-201): lido para listar os workspaces da conta, antes do escopo; nod_app só SELECT",
   convites: "convites por e-mail e link (0191): o token só em HMAC, conferido por quem ainda não é do workspace; nod_app SELECT/INSERT e UPDATE de colunas de estado",
   eventos_workspace: "histórico do workspace (0191): uma linha por evento, só ids, papel e o e-mail convidado; nod_app SELECT/INSERT",
+  // ADA-319: políticas globais de admissão/apps/pedidos por link do workspace (0203), lidas antes do escopo do tenant e
+  // gravadas exclusivamente via funções SECURITY DEFINER do nod_dono; nod_app só tem SELECT.
+  workspace_dominios_permitidos: "domínios de e-mail permitidos para entrar no workspace (0203, ADA-319): conferidos antes do escopo do tenant; nod_app só SELECT",
+  workspace_apps_permitidos: "allowlist de apps permitidos no workspace (0203, ADA-319): conferida por catálogo e executor; nod_app só SELECT",
+  workspace_pedidos_link: "pedidos pendentes de entrada por link do workspace (0203, ADA-319): criados antes da entrada e aprovados via nod_dono; nod_app só SELECT",
   // ADR-194: a equipe interna do backoffice olha todos os espaços; o papel dela é global, acima dos tenants, e a guarda o
   // confere a cada pedido antes de qualquer escopo de leitura. nod_app só SELECT (tests/integration/backoffice-equipe.test.ts).
   equipe_backoffice: "papéis da equipe interna do backoffice (0184, ADR-194): global, acima dos tenants; nod_app só SELECT, quem escreve é o nod_dono",

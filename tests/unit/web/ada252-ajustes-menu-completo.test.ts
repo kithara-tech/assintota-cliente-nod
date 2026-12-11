@@ -11,16 +11,17 @@ import type { DadosConta } from "../../../web/telas/config-conta.ts";
 const conta: DadosConta = { contas: false, minhaConta: false, nome: null, email: null, senha: false, legado: false };
 const avisos = { onde: "mac" as const, situacao: "ligados" as const };
 const volta = { rotulo: "Início", icone: "" };
-const workspaceTime = { workspace: () => '<section class="wsp-secao">Workspace</section>', pessoas: () => '<section class="wsp-secao">Pessoas</section>' };
+const workspaceTime = { workspace: () => '<section class="wsp-secao">Workspace</section>', pessoas: () => '<section class="wsp-secao">Pessoas</section>', seguranca: () => '<section class="wsp-secao">Segurança</section>' };
 const secoes = (h: string) => [...h.matchAll(/data-act="secao-espaco" data-secao="([^"]+)"/g)].map((m) => m[1]);
 
 describe("ADA-252: Ajustes do workspace dentro das Configurações de sempre", () => {
-  it.each([false, true])("celular=%s: Workspace e Pessoas no topo e todas as seções de sempre", (celular) => {
+  it.each([false, true])("celular=%s: Workspace, Pessoas e Segurança no topo e todas as seções de sempre", (celular) => {
     const e = reduzir(estadoInicial, { tipo: "espaco", secao: "pessoas", lista: true });
     const h = renderEspaco(e, avisos, volta, { conta, contaPagina: null, tema: "sistema" as const, workspaceTime }, celular);
     const ids = secoes(h);
     expect(ids).toContain("workspace");
     expect(ids).toContain("pessoas");
+    expect(ids).toContain("seguranca");
     for (const s of SECOES_ESPACO) expect(ids).toContain(s.id);
     expect(h).toContain('aria-label="Seções das Configurações"');
     expect(h).not.toContain("Seções dos ajustes do workspace");
@@ -39,5 +40,6 @@ describe("ADA-252: Ajustes do workspace dentro das Configurações de sempre", (
     const ids = secoes(renderEspaco(e, avisos, volta, { conta, contaPagina: null, tema: "sistema" as const }, false));
     expect(ids).not.toContain("workspace");
     expect(ids).not.toContain("pessoas");
+    expect(ids).not.toContain("seguranca");
   });
 });

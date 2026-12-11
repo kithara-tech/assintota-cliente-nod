@@ -24,6 +24,7 @@ import { SLUG_MAC } from "../contracts/mac.ts";
 import { abrirDecisaoDeAcesso, eventosDoPedido, garantirPedidoDeAcesso } from "./garantir-pedido-de-acesso.ts";
 import { autoriaDoAgente } from "./registrar-negacao.ts";
 import { alvoDoParaBot } from "./onboarding-contexto.ts";
+import { exigirAppPermitido } from "./politica-workspace.ts";
 import type { Deps } from "./tipos.ts";
 
 function aguardandoPessoa(propostaId: string): ResultadoPedirAcesso {
@@ -86,6 +87,7 @@ async function pedidoRepetido(deps: Deps, ctx: ContextoFerramenta, pedido: Acess
  * janela seguinte saía bloqueada até ele.
  */
 export const pedirAcesso = async (deps: Deps, input: ContextoFerramenta & ArgsPedirAcesso): Promise<SaidaCasoDeUso<ResultadoPedirAcesso>> => {
+  await exigirAppPermitido(deps, input.conector);
   if (input.para_bot !== undefined) return pedirAcessoParaBot(deps, input);
   const ligacao = await rotinaDoTurno(deps.repos, input.turnoId);
   let conector = await deps.repos.conectores.buscarPorSlug(input.conector);

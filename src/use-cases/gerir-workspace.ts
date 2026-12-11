@@ -55,7 +55,25 @@ const falha = (erro: ErroGerirWorkspace, o: { detalhe?: string; opcoes?: string[
 /** O que a fase 1 deixa para o efeito: o escopo da sessão do turno, os argumentos e se o link pode sair. */
 export type PedidoWorkspace = { escopo: EscopoDoWorkspace; args: ArgsGerirWorkspace; comLink: boolean };
 
-const CAMPOS: readonly (keyof ArgsGerirWorkspace)[] = ["acao", "emails", "papel", "convite", "desfazer", "pessoa", "dias", "limite", "nome", "endereco"];
+const CAMPOS: readonly (keyof ArgsGerirWorkspace)[] = [
+  "acao",
+  "emails",
+  "papel",
+  "convite",
+  "desfazer",
+  "pessoa",
+  "dias",
+  "limite",
+  "nome",
+  "endereco",
+  "dominios",
+  "link_aprovacao",
+  "criacao_bots",
+  "apps_restrito",
+  "apps_permitidos",
+  "proativas",
+  "pedido",
+];
 /** O que cada ação exige (o schema é plano; o resto o serviço confere). */
 function faltaNaAcao(a: ArgsGerirWorkspace): string | null {
   switch (a.acao) {
@@ -68,6 +86,19 @@ function faltaNaAcao(a: ArgsGerirWorkspace): string | null {
       return !a.pessoa?.trim() ? "mudar_papel precisa da pessoa" : !a.papel ? "mudar_papel precisa do papel (membro ou admin)" : null;
     case "ajustar":
       return a.nome?.trim() || a.endereco?.trim() ? null : "ajustar precisa do nome ou do endereço";
+    case "dominios":
+      return Array.isArray(a.dominios) ? null : "dominios precisa da lista de domínios ([] libera todos)";
+    case "seguranca":
+      return a.link_aprovacao !== undefined
+        || a.criacao_bots !== undefined
+        || a.apps_restrito !== undefined
+        || a.apps_permitidos !== undefined
+        || a.proativas !== undefined
+        ? null
+        : "seguranca precisa de pelo menos um campo para mudar";
+    case "aprovar_pedido_link":
+    case "recusar_pedido_link":
+      return a.pedido?.trim() ? null : `${a.acao} precisa de quem pediu (e-mail, nome ou id)`;
     default:
       return null;
   }
@@ -108,6 +139,21 @@ export function workspaceParaBot(w: WorkspaceAtualDto, comLink: boolean): Worksp
     membros: w.membros.map((m) => ({ nome: m.nome, email: m.email, papel: m.papel, voce: m.voce })),
     convites: w.convites.map((c) => ({ email: c.email, papel: c.papel, vale_ate: dia(c.expiraEm), vencido: c.vencido, pediu_outro: c.pedido })),
     link: w.link ? { ...(comLink ? { url: w.link.url } : {}), papel: w.link.papel, vale_ate: dia(w.link.expiraEm), limite: w.link.limite, usos: w.link.usos, vencido: w.link.vencido } : null,
+    ...(w.politicas
+      ? {
+        politicas: {
+          dominios_permitidos: w.politicas.dominiosPermitidos,
+          link_aprovacao: w.politicas.linkAprovacao,
+          criacao_bots: w.politicas.criacaoBots,
+          apps_restrito: w.politicas.appsRestrito,
+          apps_permitidos: w.politicas.appsPermitidos,
+          proativas: w.politicas.proativas,
+        },
+      }
+      : {}),
+    ...(w.pedidosLink
+      ? { pedidos_link: w.pedidosLink.map((p) => ({ nome: p.nome, email: p.email, papel: p.papel, pedido_em: dia(p.criadoEm) })) }
+      : {}),
   };
 }
 
@@ -133,6 +179,19 @@ const FRASE_DA_CAUSA: Record<string, string> = {
   emails: "Nenhum e-mail válido no pedido.",
   "emails: muitos": "No máximo 50 e-mails por vez: divida em partes.",
   link: "O link vale 1, 7 ou 30 dias, para 1 a 500 pessoas.",
+  dominios_demais: "No máximo 50 domínios permitidos por workspace.",
+  dominio_invalido: "Um ou mais domínios informados são inválidos (ex.: empresa.com.br).",
+  dominio_publico: "Não dá para restringir o workspace a provedor de e-mail público.",
+  dominio_nao_permitido: "Esse e-mail não pertence a um domínio permitido neste workspace.",
+  criacao_bots: "Escolha quem pode criar e compartilhar bots: todos, admins ou desligado.",
+  link_aprovacao: "Informe true ou false para a aprovação de entrada por link.",
+  proativas: "Informe true ou false para mensagens proativas.",
+  apps_restrito: "Informe true ou false para restringir os apps.",
+  apps_permitidos: "Lista de apps permitidos inválida (use os slugs, como slack ou linear).",
+  pedido: "Esse pedido de entrada por link não existe mais ou já foi decidido.",
+  ja_resolvido: "Esse pedido de entrada por link já foi decidido.",
+  vencido: "O link de convite já venceu.",
+  esgotado: "O link de convite já atingiu o limite de pessoas.",
 };
 
 function recusa(e: ErroDeDominio): ResultadoGerirWorkspace {
@@ -165,7 +224,32 @@ function acharConvite(pedido: string, convites: readonly { id: string; email: st
   return c ? { ok: true, id: c.id, email: c.email } : { ok: false, opcoes: convites.map((x) => x.email) };
 }
 
-const ROTULO_DO_RESULTADO: Record<string, string> = { enviado: "convite enviado", ja_convidado: "já tinha convite aberto", ja_membro: "já está no workspace", invalido: "e-mail inválido", nao_saiu: "o e-mail não saiu" };
+function acharPedidoLink(
+  pedido: string,
+  pedidos: readonly { id: string; nome: string; email: string }[],
+): { ok: true; id: string; nome: string; email: string } | { ok: false; erro: "nao_encontrado" | "nome_ambiguo"; opcoes: string[] } {
+  const p = pedido.trim();
+  const rotulo = (x: { nome: string; email: string }) => `${x.nome} (${x.email})`;
+  const porId = pedidos.find((x) => x.id === p);
+  if (porId) return { ok: true, id: porId.id, nome: porId.nome, email: porId.email };
+  const porEmail = pedidos.find((x) => x.email.toLowerCase() === p.toLowerCase());
+  if (porEmail) return { ok: true, id: porEmail.id, nome: porEmail.nome, email: porEmail.email };
+  const chave = normalizar(p);
+  const iguais = chave ? pedidos.filter((x) => normalizar(x.nome) === chave) : [];
+  const achados = iguais.length > 0 || !chave ? iguais : pedidos.filter((x) => normalizar(x.nome).split(" ").includes(chave));
+  if (achados.length === 1 && achados[0]) return { ok: true, id: achados[0].id, nome: achados[0].nome, email: achados[0].email };
+  if (achados.length > 1) return { ok: false, erro: "nome_ambiguo", opcoes: achados.map(rotulo) };
+  return { ok: false, erro: "nao_encontrado", opcoes: pedidos.map(rotulo) };
+}
+
+const ROTULO_DO_RESULTADO: Record<string, string> = {
+  enviado: "convite enviado",
+  ja_convidado: "já tinha convite aberto",
+  ja_membro: "já está no workspace",
+  invalido: "e-mail inválido",
+  nao_saiu: "o e-mail não saiu",
+  dominio_recusado: "domínio de e-mail não permitido neste workspace",
+};
 
 async function rodar(s: ServicoWorkspaceDoTime, p: PedidoWorkspace): Promise<ResultadoGerirWorkspace> {
   const { escopo, args: a } = p;
@@ -230,6 +314,51 @@ async function rodar(s: ServicoWorkspaceDoTime, p: PedidoWorkspace): Promise<Res
     case "ajustar": {
       const r = await EXECUTORES_WORKSPACE["workspace.ajustar"](s, escopo, { ...(a.nome !== undefined ? { nome: a.nome } : {}), ...(a.endereco !== undefined ? { endereco: a.endereco } : {}) });
       return { ok: true, acao: "ajustar", feito: `O workspace se chama ${r.nome}${r.endereco ? `, no endereço ${r.endereco}` : ""}`, instrucao: "Conte em uma frase curta." };
+    }
+    case "dominios": {
+      const seg = await EXECUTORES_WORKSPACE["workspace.dominios"](s, escopo, { dominios: a.dominios ?? [] });
+      const feito = seg.dominiosPermitidos.length
+        ? `Domínios permitidos definidos: ${seg.dominiosPermitidos.map((d) => `@${d}`).join(", ")}`
+        : "Qualquer domínio de e-mail agora pode entrar no workspace";
+      return { ok: true, acao: "dominios", feito, instrucao: "Conte em uma frase curta." };
+    }
+    case "seguranca": {
+      const seg = await EXECUTORES_WORKSPACE["workspace.seguranca"](s, escopo, {
+        ...(a.link_aprovacao !== undefined ? { linkAprovacao: a.link_aprovacao } : {}),
+        ...(a.criacao_bots !== undefined ? { criacaoBots: a.criacao_bots } : {}),
+        ...(a.apps_restrito !== undefined ? { appsRestrito: a.apps_restrito } : {}),
+        ...(a.apps_permitidos !== undefined ? { appsPermitidos: a.apps_permitidos } : {}),
+        ...(a.proativas !== undefined ? { proativas: a.proativas } : {}),
+      });
+      const partes = [
+        `aprovação de link ${seg.linkAprovacao ? "ligada" : "desligada"}`,
+        `criação de bots: ${seg.criacaoBots}`,
+        seg.appsRestrito ? `apps permitidos (${seg.appsPermitidos.join(", ") || "nenhum"})` : "todos os apps liberados",
+        `proativas ${seg.proativas ? "ligadas" : "desligadas"}`,
+      ];
+      return { ok: true, acao: "seguranca", feito: `Segurança atualizada (${partes.join("; ")})`, instrucao: "Conte em uma frase curta o que mudou." };
+    }
+    case "aprovar_pedido_link":
+    case "recusar_pedido_link": {
+      const w = await s.estado(escopo);
+      if (w.papel !== "dono" && w.papel !== "admin") return falhaData("nao_permitido", { detalhe: FRASE_DA_CAUSA["só dono ou admin"] });
+      const alvo = acharPedidoLink(a.pedido ?? "", w.pedidosLink ?? []);
+      if (!alvo.ok) {
+        return falhaData(alvo.erro, {
+          detalhe: alvo.erro === "nome_ambiguo" ? `Há mais de um pedido parecido com "${a.pedido ?? ""}".` : `Não há pedido pendente para "${a.pedido ?? ""}".`,
+          opcoes: alvo.opcoes,
+        });
+      }
+      const aprovar = a.acao === "aprovar_pedido_link";
+      await (aprovar
+        ? EXECUTORES_WORKSPACE["workspace.aprovar_pedido_link"](s, escopo, { pedidoId: alvo.id })
+        : EXECUTORES_WORKSPACE["workspace.recusar_pedido_link"](s, escopo, { pedidoId: alvo.id }));
+      return {
+        ok: true,
+        acao: a.acao,
+        feito: aprovar ? `Entrada de ${alvo.nome} (${alvo.email}) aprovada no workspace` : `Pedido de entrada de ${alvo.nome} (${alvo.email}) recusado`,
+        instrucao: "Conte em uma frase curta; a pessoa recebe um aviso no chat do Nod.",
+      };
     }
   }
 }

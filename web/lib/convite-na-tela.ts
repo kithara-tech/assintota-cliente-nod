@@ -49,7 +49,7 @@ export type DepsDaPaginaDoConvite = {
   automatico: boolean;
   api: {
     previa(token: string): Promise<PreviaConviteDto>;
-    aceitar(o: { token: string }): Promise<{ trocaApp: string | null }>;
+    aceitar(o: { token: string }): Promise<({ trocaApp: string | null; pendente?: false }) | { pendente: true; mensagem: string }>;
     pedirOutro(token: string): Promise<{ ok: true }>;
   };
   depoisDaTroca: (trocaApp: string | null) => Promise<boolean>;
@@ -61,7 +61,7 @@ export type DepsDaPaginaDoConvite = {
 
 /** Abre o cartão do convite por cima do app. Devolve o fechar (para testes e para o main). */
 export function abrirPaginaDoConvite(d: DepsDaPaginaDoConvite): () => void {
-  let p: PaginaDoConvite = { previa: null, sessao: d.sessao, ocupado: false, pedido: false, outroEmail: false, erro: null };
+  let p: PaginaDoConvite = { previa: null, sessao: d.sessao, ocupado: false, pedido: false, outroEmail: false, pendenteAprovacao: null, erro: null };
   const fundo = d.doc.createElement("div");
   fundo.className = "wsc-pagina";
   fundo.setAttribute("role", "dialog");
@@ -81,9 +81,11 @@ export function abrirPaginaDoConvite(d: DepsDaPaginaDoConvite): () => void {
     try {
       const r = await d.api.aceitar({ token: d.token });
       esquecerConvite(d.armazem);
+      if ("pendente" in r && r.pendente) return mudar({ ocupado: false, pendenteAprovacao: r.mensagem });
       if (await d.depoisDaTroca(r.trocaApp)) return;
       mudar({ ocupado: false, erro: "Você entrou, mas o app não conseguiu abrir o workspace. Feche e abra o nod." });
     } catch (e) {
+      if (e instanceof ErroApi && e.motivo === "dominio_nao_permitido") return mudar({ ocupado: false, erro: e.message || "Seu e-mail não pertence a um domínio permitido neste workspace." });
       if (e instanceof ErroApi && e.codigo === "nao_permitido") return mudar({ ocupado: false, outroEmail: true });
       // Venceu ou esgotou entre a prévia e o clique (ou não vale mais): a prévia nova diz qual.
       if (e instanceof ErroApi && (e.codigo === "estado_invalido" || e.codigo === "nao_encontrado")) {

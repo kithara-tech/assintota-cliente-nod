@@ -4,6 +4,8 @@ import { atualizarCredenciaisConector } from "../../../use-cases/atualizar-crede
 import type { SensibilidadeDeclarada, TransporteConector } from "../../../contracts/conector.ts";
 import { grupoDaCapacidade } from "../../../domain/grupos-de-acesso.ts";
 import { ErroDeDominio } from "../../../domain/erro.ts";
+import { appPermitidoNoWorkspace } from "../../../domain/workspace-seguranca.ts";
+import { gere } from "../../../domain/workspace-time.ts";
 import { habilitarConector } from "../../../use-cases/habilitar-conector.ts";
 import { conectorPublico, registrarConector } from "../../../use-cases/registrar-conector.ts";
 import { sondarConector } from "../../../use-cases/sondar-conector.ts";
@@ -122,13 +124,30 @@ export function rotasConectores(deps: DepsRotasConectores): Rota[] {
       async handler(ctx) {
         // definido em 2026-09-25: cada ação sai com o grupo (ler, criar, editar, comentar, apagar) — a web
         // mostra "Ler e alterar" e os grupos do card sem refazer a classificação (src/domain/grupos-de-acesso.ts).
-        // Leva 2 (ADR-183): as duas leituras na mesma transação, juntas (eram duas tx em série).
-        const { conectores, cifrada } = await deps.dentro(ctx.escopo, async (d) => {
-          const [lista, chave] = await Promise.all([d.repos.conectores.listar(), d.repos.composio.chave()]);
-          return { cifrada: chave, conectores: lista.map((c) => { const p = conectorPublico(c); return { ...p, catalogo: p.catalogo.map((cap) => ({ ...cap, grupo: grupoDaCapacidade(cap) })) }; }) };
+        // Leva 2 (ADR-183): as leituras na mesma transação, juntas (eram duas tx em série).
+        // ADA-319: para membros comuns (não dono/admin), apps fora da allowlist somem da interface.
+        const { conectores, cifrada, ocultarNaoPermitidos, politica } = await deps.dentro(ctx.escopo, async (d) => {
+          const [lista, chave, papel, seg] = await Promise.all([
+            d.repos.conectores.listar(),
+            d.repos.composio.chave(),
+            d.repos.segurancaWorkspace.papelAtual(),
+            d.repos.segurancaWorkspace.buscar(),
+          ]);
+          const ocultarNaoPermitidos = papel !== null && !gere(papel) && seg.appsRestrito;
+          const visiveis = ocultarNaoPermitidos ? lista.filter((c) => appPermitidoNoWorkspace(c.slug, seg)) : lista;
+          return {
+            cifrada: chave,
+            ocultarNaoPermitidos,
+            politica: seg,
+            conectores: visiveis.map((c) => { const p = conectorPublico(c); return { ...p, catalogo: p.catalogo.map((cap) => ({ ...cap, grupo: grupoDaCapacidade(cap) })) }; }),
+          };
         });
         const marketplace = await catalogo(ctx.escopo.tenantId, cifrada);
-        ctx.json(200, { conectores, marketplace, composioConfigurado: !!cifrada });
+        ctx.json(200, {
+          conectores,
+          marketplace: ocultarNaoPermitidos ? marketplace.filter((m) => appPermitidoNoWorkspace(m.slug, politica)) : marketplace,
+          composioConfigurado: !!cifrada,
+        });
       },
     },
     {

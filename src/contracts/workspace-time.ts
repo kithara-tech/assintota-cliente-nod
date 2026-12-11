@@ -28,6 +28,26 @@ export type MembroDto = { pessoaId: string; nome: string; iniciais: string; emai
 export type ConviteDto = { id: string; email: string; papel: "admin" | "membro"; criadoEm: number; expiraEm: number; vencido: boolean; pedido: boolean; reenviadoEm: number | null };
 export type LinkDto = { id: string; url: string; papel: "admin" | "membro"; expiraEm: number; limite: number; usos: number; vencido: boolean };
 
+export type ModoCriacaoBotsDto = "todos" | "admins" | "desligado";
+
+export type SegurancaWorkspaceDto = {
+  dominiosPermitidos: readonly string[];
+  linkAprovacao: boolean;
+  criacaoBots: ModoCriacaoBotsDto;
+  proativas: boolean;
+  appsRestrito: boolean;
+  appsPermitidos: readonly string[];
+};
+
+export type PedidoLinkDto = {
+  id: string;
+  nome: string;
+  iniciais: string;
+  email: string;
+  papel: "admin" | "membro";
+  criadoEm: number;
+};
+
 /** Ajustes › Workspace e Ajustes › Pessoas. */
 export type WorkspaceAtualDto = {
   tenantId: string;
@@ -45,14 +65,18 @@ export type WorkspaceAtualDto = {
   convites: ConviteDto[];
   link: LinkDto | null;
   pedidos: number;
+  /** ADA-319: pedidos pendentes de entrada por link (só dono e admin). */
+  pedidosLink?: PedidoLinkDto[];
+  /** ADA-319: políticas efetivas visíveis para adequar a UI (criação de bots, apps e domínios); edição exige dono/admin. */
+  politicas?: SegurancaWorkspaceDto;
 };
 
 export type EventoDto = { em: number; frase: string };
 
 /** O que a página do convite (`/c/:token`) mostra antes de entrar. Nunca diz se o workspace existe quando não vale. */
 export type PreviaConviteDto =
-  | { estado: "aberto" | "vencido" | "esgotado"; workspace: string; quem: string; papel: "admin" | "membro"; expiraEm: number; tipo: "email" | "link"; pedido: boolean }
+  | { estado: "aberto" | "vencido" | "esgotado"; workspace: string; quem: string; papel: "admin" | "membro"; expiraEm: number; tipo: "email" | "link"; pedido: boolean; linkAprovacao?: boolean; dominiosPermitidos?: readonly string[] }
   | { estado: "invalido" };
 
 /** Resultado do convite por e-mail, um por endereço (Paper 250 J4-1/J4-2: o erro fica na própria linha). */
-export type EnvioDeConviteDto = { email: string; resultado: "enviado" | "ja_convidado" | "ja_membro" | "invalido" | "nao_saiu" };
+export type EnvioDeConviteDto = { email: string; resultado: "enviado" | "ja_convidado" | "ja_membro" | "invalido" | "nao_saiu" | "dominio_recusado" };

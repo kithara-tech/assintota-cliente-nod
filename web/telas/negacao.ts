@@ -14,6 +14,7 @@ const MOTIVO: Record<Negacao["motivo"], string> = {
   teto_canal: "teto do canal atingido",
   alcance_insuficiente: "alcance insuficiente — peça aprovação",
   fora_do_catalogo: "fora do catálogo deste turno",
+  app_bloqueado_workspace: "app bloqueado pelo admin deste workspace",
   plano_ausente: "plano de turno ausente",
   plano_expirado: "plano de turno expirado",
   catalogo_vazio: "catálogo vazio",

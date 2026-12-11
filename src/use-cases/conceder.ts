@@ -6,6 +6,7 @@ import { ErroDeDominio } from "../domain/erro.ts";
 import { redigir } from "../domain/redacao.ts";
 import { autoriaDaPessoa } from "./registrar-negacao.ts";
 import { autoriaPessoa, evento } from "./autoria-evento.ts";
+import { exigirAppPermitido } from "./politica-workspace.ts";
 import type { CasoDeUso, Deps } from "./tipos.ts";
 
 export type EntradaConceder = {
@@ -67,6 +68,7 @@ export const concederLote: CasoDeUso<EntradaConcederLote, SaidaConcederLote> = a
   const conector = await deps.repos.conectores.buscar(input.conectorId);
   // ADR-196: a conta tirada não recebe acesso (um cartão "Permitir" antigo clicado depois do remover).
   if (!conector || conector.removidoEm) throw new ErroDeDominio("nao_encontrado", { cause: "conector" });
+  await exigirAppPermitido(deps, conector.slug);
   if (capacidades.some((cap) => !conector.catalogo.some((c) => c.nome === cap))) throw new ErroDeDominio("entrada_invalida", { cause: "capacidade fora do catálogo do conector" });
   const conversa = await deps.repos.conversas.buscarPropriaDoAgente(agente.id);
   if (!conversa) throw new ErroDeDominio("estado_invalido", { cause: "agente sem conversa própria" });

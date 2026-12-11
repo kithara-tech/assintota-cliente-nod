@@ -14,6 +14,7 @@ import { eventoDeRotina, textoRotinaAtiva } from "./apoio-l7.ts";
 import { secaoComTime } from "./acoes/times.ts";
 import { autoriaPessoa, evento } from "./autoria-evento.ts";
 import { concederLote } from "./conceder.ts";
+import { exigirCriacaoOuCompartilhamentoBot } from "./politica-workspace.ts";
 import type { CasoDeUso, Deps } from "./tipos.ts";
 
 /**
@@ -42,6 +43,7 @@ export const duplicarAgente: CasoDeUso<{ agenteId: string; rotinasPausadas?: boo
   if (!original) throw new ErroDeDominio("nao_encontrado");
   // ADR-081: o Nod é um por pessoa; a cópia seria um bot comum se passando por ele.
   if (ehNod(original)) throw new ErroDeDominio("nod_protegido", { cause: "duplicar" });
+  await exigirCriacaoOuCompartilhamentoBot(deps, original.dono === "empresa" ? "compartilhamento_bots_bloqueado" : "criacao_bots_bloqueada");
   const dona = original.ownerId === deps.escopo.pessoaId;
   // QA-117: dois Duplicar juntos (duplo clique, tela + chat, dois bots) liam os mesmos nomes e saíam como o mesmo
   // "X (cópia)", com a mesma pasta. A trava dos nomes (a do criar_bots) faz o segundo esperar e ver o primeiro.

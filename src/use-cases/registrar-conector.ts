@@ -1,6 +1,7 @@
 import type { Conector, ConectorGuardado, SensibilidadeDeclarada, TransporteConector } from "../contracts/conector.ts";
 import { validarCredenciais } from "../domain/credenciais-conector.ts";
 import { ErroDeDominio } from "../domain/erro.ts";
+import { exigirAppPermitido } from "./politica-workspace.ts";
 import type { CasoDeUso } from "./tipos.ts";
 
 export type EntradaRegistrarConector = {
@@ -37,6 +38,7 @@ export function conectorPublico(c: ConectorGuardado): Conector {
 export const registrarConector: CasoDeUso<EntradaRegistrarConector, Conector> = async (deps, input) => {
   if (typeof input.nome !== "string" || input.nome.trim() === "") throw new ErroDeDominio("entrada_invalida", { cause: "nome" });
   if (typeof input.slug !== "string" || !SLUG.test(input.slug)) throw new ErroDeDominio("entrada_invalida", { cause: "slug" });
+  await exigirAppPermitido(deps, input.slug);
   if (!TRANSPORTES.includes(input.transporte)) throw new ErroDeDominio("entrada_invalida", { cause: "transporte" });
   const declaracao = input.declaracao ?? "nao-declarou";
   if (!DECLARACOES.includes(declaracao)) throw new ErroDeDominio("entrada_invalida", { cause: "declaracao" });

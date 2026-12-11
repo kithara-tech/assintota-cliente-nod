@@ -20,6 +20,16 @@ const cancelar: ExecutorWorkspace<{ conviteId: string; desfazer: boolean }, { ok
 const criarLink: ExecutorWorkspace<{ dias?: number; limite?: number; papel?: string }, Awaited<ReturnType<ServicoWorkspaceDoTime["criarLink"]>>> = (s, e, i) => s.criarLink(e, { dias: i.dias, limite: i.limite, papel: i.papel });
 const desligarLink: ExecutorWorkspace<Record<string, never>, { ok: true }> = (s, e) => s.desligarLink(e);
 const mudarPapel: ExecutorWorkspace<{ pessoaId: string; papel: string }, { ok: true }> = (s, e, i) => s.mudarPapel(e, i.pessoaId, { papel: i.papel });
+const definirSeguranca: ExecutorWorkspace<
+  { linkAprovacao?: boolean; criacaoBots?: string; appsRestrito?: boolean; appsPermitidos?: readonly string[]; proativas?: boolean },
+  Awaited<ReturnType<ServicoWorkspaceDoTime["definirSeguranca"]>>
+> = (s, e, i) => s.definirSeguranca(e, i);
+const definirDominios: ExecutorWorkspace<{ dominios: readonly string[] }, Awaited<ReturnType<ServicoWorkspaceDoTime["definirDominios"]>>> = (s, e, i) =>
+  s.definirDominios(e, { dominios: i.dominios });
+const aprovarPedidoLink: ExecutorWorkspace<{ pedidoId: string }, Awaited<ReturnType<ServicoWorkspaceDoTime["decidirPedidoLink"]>>> = (s, e, i) =>
+  s.decidirPedidoLink(e, i.pedidoId, true);
+const recusarPedidoLink: ExecutorWorkspace<{ pedidoId: string }, Awaited<ReturnType<ServicoWorkspaceDoTime["decidirPedidoLink"]>>> = (s, e, i) =>
+  s.decidirPedidoLink(e, i.pedidoId, false);
 
 /** A tabela id → executor do workspace; o registro (src/domain/acoes/workspace.ts) aponta para ela por `casoDeUso`. */
 export const EXECUTORES_WORKSPACE = {
@@ -30,4 +40,8 @@ export const EXECUTORES_WORKSPACE = {
   "workspace.criar_link": criarLink,
   "workspace.desligar_link": desligarLink,
   "workspace.mudar_papel": mudarPapel,
+  "workspace.seguranca": definirSeguranca,
+  "workspace.dominios": definirDominios,
+  "workspace.aprovar_pedido_link": aprovarPedidoLink,
+  "workspace.recusar_pedido_link": recusarPedidoLink,
 } as const satisfies Partial<Record<IdAcao, ExecutorWorkspace<never, unknown>>>;

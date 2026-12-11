@@ -71,6 +71,7 @@ export const SECOES_ESPACO: readonly { id: SecaoEspaco; nome: string; icone: str
 export const SECOES_DO_WORKSPACE_TIME: readonly { id: SecaoEspaco; nome: string; icone: string }[] = [
   { id: "workspace", nome: "Workspace", icone: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M2.5 6.5h11"/></svg>' },
   { id: "pessoas", nome: "Pessoas", icone: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5.5" r="2.3"/><path d="M2 13c.4-2.3 2-3.6 4-3.6s3.6 1.3 4 3.6"/><path d="M10.6 3.4a2.2 2.2 0 0 1 0 4.2M12 9.6c1.1.5 1.8 1.6 2 3.4"/></svg>' },
+  { id: "seguranca", nome: "Segurança", icone: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L3 4.2v3.6c0 3.1 2.1 5.3 5 6.2 2.9-.9 5-3.1 5-6.2V4.2L8 2z"/></svg>' },
 ];
 const TODAS_AS_SECOES = [...SECOES_ESPACO, ...SECOES_DO_WORKSPACE_TIME];
 
@@ -128,7 +129,7 @@ export type ExtrasEspaco = {
    * ADA-252: Workspace e Pessoas já desenhadas; ausente = flag desligada ou no Pessoal (as seções nem aparecem). Elas
    * entram no topo da navegação de sempre (decisão do Marlon em 03/12), junto de todas as outras seções.
    */
-  workspaceTime?: { workspace: () => string; pessoas: () => string } | null;
+  workspaceTime?: { workspace: () => string; pessoas: () => string; seguranca?: () => string } | null;
 };
 
 /**
@@ -183,7 +184,7 @@ export function renderEspaco(estado: Estado, avisos: EstadoAvisos, volta: Volta,
   const resto = SECOES_ESPACO.filter((s) => !noMenu.has(s.id)).map(item).join("");
   // ADA-252 (Paper 254 J1-1): Workspace e Pessoas abrem a navegação das Configurações, quando existem. Decisão do Marlon
   // (03/12): as outras seções continuam todas ali; os quatro destinos só do workspace (revisão de 02/12) saíram.
-  const doWorkspace = extras.workspaceTime ? grupo(["workspace", "pessoas"]) : "";
+  const doWorkspace = extras.workspaceTime ? grupo(["workspace", "pessoas", "seguranca"]) : "";
   const grupos = [doWorkspace, ...GRUPOS_DO_MENU.map(grupo)].filter(Boolean);
   const nav = `${grupos.join('<span class="espaco-nav-espaco" aria-hidden="true"></span>')}<span class="espaco-nav-sep" role="separator"></span>${resto}`;
   const busca = `<label class="cfg-busca"><span aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></span><input id="busca-ajustes" type="search" data-manter-foco="busca-ajustes" placeholder="Buscar ajustes" aria-label="Buscar ajustes" autocomplete="off" spellcheck="false" value="${esc(extras.buscaAjustes ?? "")}" /></label>`;
@@ -237,7 +238,7 @@ function listaDeSecoes(estado: Estado, extras: ExtrasEspaco): string {
   // Feedback sozinho embaixo, as outras no meio, na ordem do desktop.
   const valores: Partial<Record<SecaoEspaco, string>> = { conexao: extras.conexao ?? "", maquinas, agentes, rotinas: valorDaAgenda(estado) };
   const meio = SECOES_ESPACO.filter((s) => s.id !== "conta" && s.id !== "feedback").map((s) => linha(s, valores[s.id])).join("");
-  const doWorkspace = extras.workspaceTime ? grupo(linha(secao("workspace")) + linha(secao("pessoas"))) : "";
+  const doWorkspace = extras.workspaceTime ? grupo(linha(secao("workspace")) + linha(secao("pessoas")) + linha(secao("seguranca"))) : "";
   return `<nav aria-label="Seções das Configurações">${grupo(conta)}${doWorkspace}${grupo(meio)}${grupo(linha(secao("feedback")))}</nav>`;
 }
 
@@ -278,6 +279,8 @@ function conteudo(estado: Estado, secao: SecaoEspaco, avisos: EstadoAvisos, extr
       return extras.workspaceTime?.workspace() ?? '<section class="cfg-secao"><h2>Workspace</h2><p class="lc-nota">Este é o seu Pessoal: ele não tem ajustes de workspace.</p></section>';
     case "pessoas":
       return extras.workspaceTime?.pessoas() ?? '<section class="cfg-secao"><h2>Pessoas</h2><p class="lc-nota">No Pessoal só tem você. Crie um workspace para convidar pessoas.</p></section>';
+    case "seguranca":
+      return extras.workspaceTime?.seguranca?.() ?? '<section class="cfg-secao"><h2>Segurança</h2><p class="lc-nota">Este é o seu Pessoal: os controles de segurança do time ficam fora dele.</p></section>';
   }
 }
 

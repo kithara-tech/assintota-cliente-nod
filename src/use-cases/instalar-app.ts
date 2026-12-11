@@ -4,6 +4,7 @@ import type { RuntimeEvent } from "../contracts/evento.ts";
 import type { ContextoFerramenta } from "../contracts/servicos.ts";
 import { chaveDoNome, iconePadrao, LIMITE_DE_APPS } from "../domain/apps-do-bot.ts";
 import { lerReferenciaGithub, nomeNaPilula, prepararInstalacao, urlDoPacote } from "../domain/instalar-app.ts";
+import { appPermitidoNoWorkspace } from "../domain/workspace-seguranca.ts";
 import { ErroDeDominio } from "../domain/erro.ts";
 import { evento, PRAZO_DECISAO_PADRAO_MS } from "./autoria-evento.ts";
 import { listarPaginas } from "./apps-do-bot.ts";
@@ -51,6 +52,10 @@ export async function concluirInstalarApp(deps: Deps, input: EntradaInstalar, re
   const p = prepararInstalacao(busca.bruto, { versaoNod: busca.versaoNod, sha256 });
   if (!p.ok) return recusa("entrada_invalida", `${repo} não pode ser instalado: ${p.motivo}`, "Nada mudou: diga o motivo à pessoa em uma frase.");
   const { pacote, hash, permissoes } = p.pronto;
+  const seg = await deps.repos.segurancaWorkspace.buscar();
+  if (!appPermitidoNoWorkspace(pacote.slug, seg)) {
+    return recusa("entrada_invalida", `${pacote.slug} não está na lista de apps permitidos deste workspace`, "Nada mudou: diga o motivo à pessoa em uma frase.");
+  }
   const l = await listarPaginas(deps, { agenteId: input.agenteId });
   if (!l.ok) return recusa(l.erro, l.detalhe, "Nada mudou; diga isso a ela.");
   const agente = await deps.repos.agentes.buscar(input.agenteId);

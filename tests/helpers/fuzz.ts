@@ -99,6 +99,8 @@ export const TABELAS_SEM_RLS_FORA_DO_RETRATO: Record<string, string> = {
   dominios_admitidos: "configuração de admissão do tenant (a operação, ou o admin do workspace pela ação workspace.dominio, ADA-252)",
   convites: "convites do workspace (ADA-252): do tenant, não da pessoa; quem gere convida e cancela por desenho",
   eventos_workspace: "histórico do workspace (ADA-252): do tenant, uma linha por ação de quem gere",
+  workspace_dominios_permitidos: "domínios corporativos permitidos no workspace (ADA-319, 0203): política do tenant alterada só por quem gere",
+  workspace_apps_permitidos: "allowlist de apps permitidos no workspace (ADA-319, 0203): política do tenant alterada só por quem gere",
 };
 
 /**

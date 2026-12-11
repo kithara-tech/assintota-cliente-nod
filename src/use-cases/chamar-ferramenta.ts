@@ -35,6 +35,7 @@ import type { CasoDeUso, Deps, Services } from "./tipos.ts";
 import { sincronizarTrabalho } from "./trabalhos.ts";
 import { APPS_BUSCAR, APPS_USAR, FERRAMENTA_APPS_BUSCAR, FERRAMENTA_APPS_USAR } from "../contracts/catalogo-de-apps.ts";
 import { decidirAppsUsar, ferramentasDeAppDoPlano, itensDaBusca, respostaDaBusca } from "../domain/catalogo-de-apps.ts";
+import { appPermitidoNoWorkspace } from "../domain/workspace-seguranca.ts";
 
 /** Corpo devolvido por POST /api/interno/ferramentas/:nome (o proxy consome; src/adapters/executor/cliente-nod.ts espelha). */
 export type ResultadoChamada =
@@ -357,7 +358,18 @@ async function fase1(deps: Deps, input: EntradaChamarFerramenta, viaCatalogo: bo
   const ferramenta: FerramentaPlano | undefined = viaCatalogo
     ? ferramentasDeAppDoPlano(plano).find((f) => f.nome === input.nome && f.origem === "conector")
     : plano.catalogo.ferramentas.find((f) => f.nome === input.nome) ?? plano.catalogo.sobDemanda?.find((f) => f.nome === input.nome && f.origem === "conector") ?? catalogoForaDoPlano(input.nome);
-  if (!ferramenta) return negar("fora_do_catalogo", "ferramenta_negada");
+  if (!ferramenta) {
+    const idx = input.nome.indexOf("__");
+    if (idx > 0) {
+      const slugCand = input.nome.slice(0, idx);
+      const seg = await deps.repos.segurancaWorkspace.buscar();
+      if (!appPermitidoNoWorkspace(slugCand, seg)) {
+        const cBloq = await deps.repos.conectores.buscarPorSlug(slugCand);
+        return negar("app_bloqueado_workspace", "ferramenta_negada", cBloq?.id ?? null);
+      }
+    }
+    return negar("fora_do_catalogo", "ferramenta_negada");
+  }
   // NOD-443 (revisão 6 do PR #628, achado 5), defesa em profundidade: no turno a pedido de outra pessoa só roda o que a
   // lista do pedido permite (permitidaAPedidoDeOutraPessoa: ferramenta do nod fora das que leem ou gravam o que é da dona).
   // montarPlano já corta; um plano que chegue com outra (conector, computador, pasta, ver_colegas, lembrar...) é negado.
@@ -407,6 +419,8 @@ async function fase1(deps: Deps, input: EntradaChamarFerramenta, viaCatalogo: bo
   if (!conectorId) return negar("fora_do_catalogo", "ferramenta_negada");
   const conector = await deps.repos.conectores.buscar(conectorId);
   if (!conector || !conector.habilitado) return negar("capacidade_desligada", "ferramenta_negada", conectorId);
+  const seguranca = await deps.repos.segurancaWorkspace.buscar();
+  if (!appPermitidoNoWorkspace(conector.slug, seguranca)) return negar("app_bloqueado_workspace", "ferramenta_negada", conectorId);
   const tool = ferramenta.nome.startsWith(`${conector.slug}__`) ? ferramenta.nome.slice(conector.slug.length + 2) : ferramenta.nome;
   const concessoes = await deps.repos.concessoes.doAgente(input.agenteId);
   if (!concessoes.some((c) => c.conectorId === conectorId && c.capacidade === tool)) return negar("capacidade_desligada", "ferramenta_negada", conectorId);
@@ -541,7 +555,12 @@ const respostaDoCatalogo = (dados: unknown, erro = false): { data: SaidaFase1Cha
 async function buscarNosApps(deps: Deps, input: EntradaChamarFerramenta, plano: PlanoTurno, ferramenta: FerramentaPlano, negar: Negar, registrarChamada: (conectorId: string | null) => Promise<unknown>): Promise<{ data: SaidaFase1Chamada; events: RuntimeEvent[] }> {
   const args = (input.argumentos ?? {}) as { busca?: unknown; app?: unknown };
   if (errosDoSchema(ferramenta.schema, args).length > 0) return negar("args_invalidos", "ferramenta_negada");
-  const itens = itensDaBusca(plano, await deps.repos.conectores.listar());
+  const seg = await deps.repos.segurancaWorkspace.buscar();
+  const itens = itensDaBusca(plano, (await deps.repos.conectores.listar()).filter((c) => appPermitidoNoWorkspace(c.slug, seg)))
+    .filter((i) => {
+      const idx = i.ferramenta.indexOf("__");
+      return appPermitidoNoWorkspace(idx >= 0 ? i.ferramenta.slice(0, idx) : i.ferramenta, seg);
+    });
   await registrarChamada(null);
   return respostaDoCatalogo(respostaDaBusca({ busca: String(args.busca), app: typeof args.app === "string" ? args.app : null, itens }));
 }
@@ -555,12 +574,35 @@ async function buscarNosApps(deps: Deps, input: EntradaChamarFerramenta, plano: 
 async function usarDoCatalogo(deps: Deps, input: EntradaChamarFerramenta, plano: PlanoTurno, ferramenta: FerramentaPlano, negar: Negar): Promise<SaidaCasoDeUso<SaidaFase1Chamada>> {
   const args = (input.argumentos ?? {}) as { ferramenta?: unknown; argumentos?: unknown };
   if (errosDoSchema(ferramenta.schema, args).length > 0) return negar("args_invalidos", "ferramenta_negada");
-  const d = decidirAppsUsar({ plano, conectores: await deps.repos.conectores.listar(), pedida: String(args.ferramenta), argumentos: args.argumentos });
+  const seg = await deps.repos.segurancaWorkspace.buscar();
+  const pedida = String(args.ferramenta);
+  const todos = await deps.repos.conectores.listar();
+  const d = decidirAppsUsar({ plano, conectores: todos.filter((c) => appPermitidoNoWorkspace(c.slug, seg)), pedida, argumentos: args.argumentos });
   if ("chamar" in d) return fase1(deps, { ...input, nome: d.chamar.nome, argumentos: d.argumentos }, true);
   let events: RuntimeEvent[] = [];
   if (d.recusa?.motivo === "args_invalidos") {
     // Transitória (não encerra o turno): a negação de sempre, com o evento.
     events = (await registrarNegacao(deps, { turnoId: input.turnoId, agenteId: input.agenteId, conversaId: plano.conversaId, nome: d.recusa.ferramenta, motivo: "args_invalidos", classe: "ferramenta_negada", conectorId: d.recusa.conectorId, autoria: plano.autoria })).events ?? [];
+  } else if (d.recusa?.motivo === "fora_do_catalogo") {
+    const idx = pedida.indexOf("__");
+    const slugPed = idx >= 0 ? pedida.slice(0, idx) : null;
+    const capPed = idx >= 0 ? pedida.slice(idx + 2) : pedida;
+    const bloqueadoPorSlug = slugPed && !appPermitidoNoWorkspace(slugPed, seg)
+      ? todos.find((k) => k.slug === slugPed) ?? { id: null, slug: slugPed }
+      : null;
+    const cBloqueado = bloqueadoPorSlug ?? todos.find((k) => !appPermitidoNoWorkspace(k.slug, seg) && k.catalogo.some((x) => x.nome === capPed));
+    if (cBloqueado) {
+      await deps.repos.trilha.registrar({ agenteId: input.agenteId, turnoId: input.turnoId, conectorId: cBloqueado.id, ferramenta: nomeParaTrilha(pedida), kind: "negacao", motivo: "app_bloqueado_workspace", regra: REGRA_APPS_USAR, regraVersao: 1, em: deps.agora() });
+      return respostaDoCatalogo(
+        {
+          erro: "app_bloqueado_workspace",
+          app: cBloqueado.slug,
+          instrucao: `O app ${cBloqueado.slug} foi bloqueado pelo admin deste workspace. Avise a pessoa que só um admin ou dono pode liberá-lo em Ajustes › Segurança.`,
+        },
+        true,
+      );
+    }
+    await deps.repos.trilha.registrar({ agenteId: input.agenteId, turnoId: input.turnoId, conectorId: d.recusa.conectorId, ferramenta: nomeParaTrilha(d.recusa.ferramenta), kind: "negacao", motivo: d.recusa.motivo, regra: REGRA_APPS_USAR, regraVersao: 1, em: deps.agora() });
   } else if (d.recusa) {
     // Sem acesso ou inexistente: só a linha da trilha. registrarNegacao pediria a interrupção (terminal) e o caminho
     // certo, pedir_acesso, é nesta mesma execução.

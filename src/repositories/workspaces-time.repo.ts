@@ -1,3 +1,4 @@
+import { SEGURANCA_PADRAO, lerModoCriacaoBots, type SegurancaWorkspace } from "../domain/workspace-seguranca.ts";
 import { nomeParaOsOutros, type Papel, type PapelDeConvite } from "../domain/workspace-time.ts";
 import type { Conn, Escopo } from "../shared/types.ts";
 
@@ -29,7 +30,8 @@ export type Convite = {
   reenviadoEm: number | null;
   pedidoEm: number | null;
 };
-export type Evento = { em: number; tipo: string; atorId: string | null; alvoId: string | null; alvoEmail: string | null; papel: Papel | null };
+export type Evento = { em: number; tipo: string; atorId: string | null; alvoId: string | null; alvoEmail: string | null; papel: Papel | null; detalhe: string | null };
+export type PedidoLink = { id: string; tenantId: string; conviteId: string; contaId: string; email: string; nome: string; iniciais: string; papel: PapelDeConvite; criadoEm: number };
 export type DadosDoWorkspace = { tenantId: string; nome: string; endereco: string | null; pessoal: boolean; excluido: boolean };
 
 type LinhaConvite = {
@@ -228,10 +230,27 @@ export async function marcarLembrete(conn: Conn, id: string): Promise<void> {
   await conn`update convites set lembrete_em = clock_timestamp() where id = ${id}`;
 }
 
-/** Pedidos de convite novo esperando o dono ou um admin (os vencidos com pedido). */
+/** Pedidos esperando o dono ou um admin (convites vencidos com pedido + entrada por link pendente). */
 export async function pedidosAbertos(conn: Conn, tenantId: string): Promise<number> {
-  const [l] = await conn<{ n: number }[]>`select count(*)::int as n from convites where tenant_id = ${tenantId} and estado = 'aberto' and pedido_em is not null`;
+  const [l] = await conn<{ n: number }[]>`
+    select (
+      (select count(*)::int from convites where tenant_id = ${tenantId} and estado = 'aberto' and pedido_em is not null)
+      + (select count(*)::int from workspace_pedidos_link where tenant_id = ${tenantId} and estado = 'pendente')
+    )::int as n`;
   return l?.n ?? 0;
+}
+
+export async function pedidosLinkAbertos(conn: Conn, tenantId: string): Promise<PedidoLink[]> {
+  const linhas = await conn<{ id: string; tenant_id: string; convite_id: string; conta_id: string; email: string; nome: string; iniciais: string; papel: PapelDeConvite; criado_em: Date }[]>`
+    select pl.id, pl.tenant_id, pl.convite_id, pl.conta_id, pl.email, pl.nome, pl.iniciais, c.papel, pl.criado_em
+      from workspace_pedidos_link pl
+      join convites c on c.id = pl.convite_id
+     where pl.tenant_id = ${tenantId} and pl.estado = 'pendente'
+     order by pl.criado_em asc`;
+  return linhas.map((l) => ({
+    id: l.id, tenantId: l.tenant_id, conviteId: l.convite_id, contaId: l.conta_id,
+    email: l.email, nome: l.nome, iniciais: l.iniciais, papel: l.papel, criadoEm: ms(l.criado_em),
+  }));
 }
 
 // ------------------------------------------------------------------------------------------- funções do dono
@@ -298,17 +317,83 @@ export async function dominioDoWorkspace(conn: Conn, tenantId: string): Promise<
   return l?.d ?? null;
 }
 
+// ------------------------------------------------------------------------------------------- segurança (ADA-319, 0203)
+
+export async function segurancaDoWorkspace(conn: Conn, tenantId: string): Promise<SegurancaWorkspace> {
+  const [l] = await conn<{
+    o_criacao_bots: string;
+    o_link_aprovacao: boolean;
+    o_proativas: boolean;
+    o_apps_restrito: boolean;
+    o_dominios: string[] | null;
+    o_apps: string[] | null;
+  }[]>`select * from nod_seguranca_workspace(${tenantId})`;
+  if (!l) return SEGURANCA_PADRAO;
+  return {
+    criacaoBots: lerModoCriacaoBots(l.o_criacao_bots) ?? "todos",
+    linkAprovacao: Boolean(l.o_link_aprovacao),
+    proativas: Boolean(l.o_proativas),
+    appsRestrito: Boolean(l.o_apps_restrito),
+    dominiosPermitidos: l.o_dominios ?? [],
+    appsPermitidos: l.o_apps ?? [],
+  };
+}
+
+export async function definirDominiosWorkspace(conn: Conn, ator: Escopo, dominios: readonly string[]): Promise<Codigo> {
+  return um(await conn<{ r: string }[]>`
+    select nod_definir_dominios_workspace(${ator.tenantId}, ${ator.pessoaId}, ${[...dominios]}::text[]) as r`).r;
+}
+
+export async function definirSegurancaWorkspace(
+  conn: Conn,
+  ator: Escopo,
+  p: { criacaoBots?: string | null; linkAprovacao?: boolean | null; proativas?: boolean | null; appsRestrito?: boolean | null; appsPermitidos?: readonly string[] | null },
+): Promise<Codigo> {
+  const apps = p.appsPermitidos === undefined || p.appsPermitidos === null ? null : [...p.appsPermitidos];
+  return um(await conn<{ r: string }[]>`
+    select nod_definir_seguranca_workspace(
+      ${ator.tenantId},
+      ${ator.pessoaId},
+      ${p.criacaoBots ?? null},
+      ${p.linkAprovacao ?? null},
+      ${p.proativas ?? null},
+      ${p.appsRestrito ?? null},
+      ${apps === null ? null : apps}::text[]
+    ) as r`).r;
+}
+
+export async function pedirEntradaPorLink(
+  conn: Conn,
+  c: { hash: Buffer; contaId: string; nome: string; iniciais: string },
+): Promise<{ status: Codigo; tenantId: string | null; pedidoId: string | null; conviteId: string | null }> {
+  const l = um(await conn<{ o_status: string; o_tenant_id: string | null; o_pedido_id: string | null; o_convite_id: string | null }[]>`
+    select * from nod_pedir_entrada_link(${c.hash}, ${c.contaId}, ${c.nome}, ${c.iniciais})`);
+  return { status: l.o_status, tenantId: l.o_tenant_id, pedidoId: l.o_pedido_id, conviteId: l.o_convite_id };
+}
+
+export async function decidirPedidoLink(
+  conn: Conn,
+  ator: Escopo,
+  pedidoId: string,
+  aprovar: boolean,
+): Promise<{ status: Codigo; pessoaId: string | null; contaId: string | null; email: string | null; nome: string | null; papel: PapelDeConvite | null }> {
+  const l = um(await conn<{ o_status: string; o_pessoa_id: string | null; o_conta_id: string | null; o_email: string | null; o_nome: string | null; o_papel: string | null }[]>`
+    select * from nod_decidir_pedido_link(${ator.tenantId}, ${ator.pessoaId}, ${pedidoId}, ${aprovar})`);
+  const papel: PapelDeConvite | null = l.o_papel === "admin" ? "admin" : l.o_papel === "membro" ? "membro" : null;
+  return { status: l.o_status, pessoaId: l.o_pessoa_id, contaId: l.o_conta_id, email: l.o_email, nome: l.o_nome, papel };
+}
+
 // ------------------------------------------------------------------------------------------- histórico
 
-export async function registrarEvento(conn: Conn, e: { tenantId: string; tipo: string; atorId: string | null; alvoId?: string | null; alvoEmail?: string | null; papel?: Papel | null }): Promise<void> {
-  await conn`insert into eventos_workspace (tenant_id, tipo, ator_id, alvo_id, alvo_email, papel)
-    values (${e.tenantId}, ${e.tipo}, ${e.atorId}, ${e.alvoId ?? null}, ${e.alvoEmail ?? null}, ${e.papel ?? null})`;
+export async function registrarEvento(conn: Conn, e: { tenantId: string; tipo: string; atorId: string | null; alvoId?: string | null; alvoEmail?: string | null; papel?: Papel | null; detalhe?: string | null }): Promise<void> {
+  await conn`insert into eventos_workspace (tenant_id, tipo, ator_id, alvo_id, alvo_email, papel, detalhe)
+    values (${e.tenantId}, ${e.tipo}, ${e.atorId}, ${e.alvoId ?? null}, ${e.alvoEmail ?? null}, ${e.papel ?? null}, ${e.detalhe ?? null})`;
 }
 
 export async function eventosDoWorkspace(conn: Conn, tenantId: string, max = 200): Promise<Evento[]> {
-  const linhas = await conn<{ em: Date; tipo: string; ator_id: string | null; alvo_id: string | null; alvo_email: string | null; papel: Papel | null }[]>`
-    select em, tipo, ator_id, alvo_id, alvo_email, papel from eventos_workspace where tenant_id = ${tenantId} order by em desc limit ${max}`;
-  return linhas.map((l) => ({ em: ms(l.em), tipo: l.tipo, atorId: l.ator_id, alvoId: l.alvo_id, alvoEmail: l.alvo_email, papel: l.papel }));
+  const linhas = await conn<{ em: Date; tipo: string; ator_id: string | null; alvo_id: string | null; alvo_email: string | null; papel: Papel | null; detalhe: string | null }[]>`
+    select em, tipo, ator_id, alvo_id, alvo_email, papel, detalhe from eventos_workspace where tenant_id = ${tenantId} order by em desc limit ${max}`;
+  return linhas.map((l) => ({ em: ms(l.em), tipo: l.tipo, atorId: l.ator_id, alvoId: l.alvo_id, alvoEmail: l.alvo_email, papel: l.papel, detalhe: l.detalhe }));
 }
 
 /** Os nomes das pessoas do tenant (inclusive quem saiu), para o histórico dizer quem fez o quê. */

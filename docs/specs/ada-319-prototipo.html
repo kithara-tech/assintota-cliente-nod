@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ADA-319 · Protótipo HTML · Ajustes › Segurança e Pessoas</title>
+  <style>
+    /* Cópia 100% autônoma para revisão no PR/branch (zero dependências externas). */
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 16px;
+      background: #141414;
+      color: #f5f5f5;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 20px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .preview-shell { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .preview-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 14px; border-radius: 12px; background: #1f1f1f; border: 1px solid #2e2e2e;
+    }
+    .preview-title { font-size: 13px; font-weight: 600; color: #f5f5f5; }
+    .preview-sub { font-size: 12px; color: #a8a8a8; margin-top: 2px; }
+    .preview-sub code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #d8d8d8; }
+    .preview-ctrls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .ctrl-grp { display: inline-flex; border: 1px solid #353535; border-radius: 8px; overflow: hidden; }
+    .ctrl-bt {
+      border: 0; padding: 6px 10px; font: inherit; font-size: 12px; font-weight: 500;
+      background: transparent; color: #d0d0d0; cursor: pointer;
+    }
+    .ctrl-bt:hover { background: #2c2c2c; }
+    .ctrl-bt.ativo { background: #f5f5f5; color: #161616; }
+
+    .nod-scope {
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+      --fs-titulo-3: 17px; --lh-titulo-3: 24px;
+      --fs-corpo: 14px; --lh-corpo: 20px;
+      --fs-corpo-2: 13px; --lh-corpo-2: 18px;
+      --fs-rotulo: 12px; --lh-rotulo: 16px;
+      --tracking-titulo-3: -.008em;
+      --peso-regular: 400; --peso-medio: 500;
+      --raio-8: 8px; --raio-10: 10px; --raio-12: 12px; --raio-20: 20px; --raio-full: 9999px;
+      --dur-normal: 150ms;
+      font-family: var(--font-sans);
+      font-size: var(--fs-corpo);
+      line-height: var(--lh-corpo);
+    }
+
+    .nod-scope[data-nod-theme="light"] {
+      color-scheme: light;
+      --surface: #fcfcfc;
+      --surface-raised: #f1f1f1;
+      --surface-elevated: #ffffff;
+      --line: #e4e4e4;
+      --line-strong: #898989;
+      --ink: #1c1c1c;
+      --ink-2: #1c1c1cad;
+      --ink-3: #1c1c1c8f;
+      --action: #1c1c1c;
+      --on-action: #ffffff;
+      --hover: #1c1c1c0f;
+      --ativo: #1c1c1c14;
+      --borda-forte: #1c1c1c3d;
+      --borda: #1c1c1c1f;
+      --borda-sutil: #1c1c1c14;
+      --divisoria: #1c1c1c0f;
+      --campo-borda: #1c1c1c29;
+      --focus-ring: #1c1c1c8f;
+      --warning: #7a4e08;
+      --warning-soft: #fdf5e6;
+      --danger: #c42b1c;
+      --success: #177040;
+      --shadow-knob: 0 1px 3px 0 rgba(28, 28, 28, .2);
+      --sombra-modal: 0 20px 32px -5px #1c1c1c1a, 0 8px 12px -6px #1c1c1c1a, 0 0 0 1px #1c1c1c01;
+      --veu-modal: rgba(0, 0, 0, .42);
+    }
+
+    .nod-scope[data-nod-theme="dark"] {
+      color-scheme: dark;
+      --surface: #121212;
+      --surface-raised: #232323;
+      --surface-elevated: #1f1f1f;
+      --line: #2c2c2c;
+      --line-strong: #7a7a7a;
+      --ink: #f5f5f5;
+      --ink-2: #f5f5f5a8;
+      --ink-3: #f5f5f58a;
+      --action: #f5f5f5;
+      --on-action: #161616;
+      --hover: #f5f5f50f;
+      --ativo: #f5f5f514;
+      --borda-forte: #f5f5f538;
+      --borda: #f5f5f51a;
+      --borda-sutil: #f5f5f50f;
+      --divisoria: #f5f5f50a;
+      --campo-borda: #f5f5f524;
+      --focus-ring: #f5f5f58a;
+      --warning: #ebbd6a;
+      --warning-soft: #2a2214;
+      --danger: #f2796b;
+      --success: #4cc38a;
+      --shadow-knob: none;
+      --sombra-modal: 0 0 0 1px #f5f5f514;
+      --veu-modal: rgba(0, 0, 0, .68);
+    }
+
+    .nod-stage {
+      background: var(--veu-modal);
+      padding: 24px 16px;
+      border-radius: 14px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+
+    .cfg-modal {
+      display: flex; position: relative; width: min(900px, 100%); height: 680px; overflow: hidden;
+      border-radius: var(--raio-20); background: var(--surface); color: var(--ink);
+      border: 1px solid var(--divisoria); box-shadow: var(--sombra-modal);
+    }
+    .cfg-modal .espaco-nav {
+      width: 200px; flex: none; padding: 16px 10px;
+      background: var(--surface); border-right: 1px solid var(--divisoria); overflow-y: auto;
+    }
+    .cfg-busca {
+      display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 0 14px; padding: 0 10px;
+      border-radius: var(--raio-10); background: var(--surface); border: 1px solid var(--borda); color: var(--ink-3);
+    }
+    .cfg-busca input { width: 100%; border: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-corpo-2); outline: none; }
+    .espaco-itens { display: flex; flex-direction: column; gap: 0; }
+    .espaco-item {
+      display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px;
+      border: 0; border-radius: var(--raio-8); font: inherit; font-size: var(--fs-corpo-2);
+      line-height: var(--lh-corpo-2); color: var(--ink); background: none; text-align: left; cursor: pointer;
+    }
+    .espaco-item > svg { width: 16px; height: 16px; color: var(--ink-2); flex: none; }
+    .espaco-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .espaco-item:hover { background: var(--hover); }
+    .espaco-item[aria-current="page"] { background: var(--ativo); }
+    .espaco-nav-espaco { display: block; height: 8px; }
+    .espaco-nav-sep { height: 1px; margin: 8px 10px; background: var(--divisoria); }
+
+    .badge-pend {
+      min-width: 18px; height: 18px; padding: 0 6px; border-radius: var(--raio-full);
+      background: var(--warning-soft); color: var(--warning); font-size: 11px; font-weight: 600;
+      display: inline-grid; place-items: center; flex: none;
+    }
+
+    .espaco-conteudo { position: relative; flex: 1; min-width: 0; overflow: auto; padding: 21px 30px 30px 29px; }
+    .cfg-modal-topo { position: sticky; top: 0; height: 0; z-index: 3; display: flex; justify-content: flex-end; }
+    .cfg-fechar {
+      width: 28px; height: 28px; margin-top: 2px; display: grid; place-items: center; padding: 0;
+      border: 0; border-radius: var(--raio-full); background: var(--surface); color: var(--ink-2); cursor: pointer;
+    }
+    .cfg-fechar:hover { background: var(--hover); }
+
+    .espaco-conteudo .wsp-secao { display: flex; flex-direction: column; gap: 14px; }
+    .espaco-conteudo .wsp-secao > * { margin: 0; }
+    .espaco-conteudo .wsp-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-right: 36px; }
+    .espaco-conteudo .wsp-cab h2 { margin: 0 0 2px; font-size: 17px; line-height: 24px; letter-spacing: var(--tracking-titulo-3); font-weight: 500; color: var(--ink); }
+    .espaco-conteudo .wsp-cab .intro { margin: 0; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+    .wsp-cab-acoes { display: flex; align-items: center; gap: 18px; padding-top: 3px; flex: none; }
+
+    .wsp-secao .lc-grupo { margin: 0; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .wsp-secao .lc-grupo-tit { margin: 0; padding: 0 14px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-2); }
+    .wsp-secao .lc-grupo-tit span { margin-left: 0; color: var(--ink-2); }
+    .wsp-secao .lc-grupo-tit span::before { content: "· "; }
+    .wsp-secao .lc-lista { width: 100%; padding: 4px 0; border: 1px solid var(--borda-sutil); border-radius: 12px; background: var(--surface-elevated); }
+    .wsp-secao .lc-lista > * + * { border-top: 0; }
+    .wsp-secao .lc-linha { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 0; padding: 10px 14px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; }
+    .wsp-secao .lc-ic { flex: none; display: grid; place-items: center; min-width: 28px; color: var(--ink-2); }
+    .wsp-secao .lc-ic svg { width: 18px; height: 18px; }
+    .wsp-secao .lc-txt { flex: 1; min-width: 0; }
+    .wsp-secao .lc-txt b { display: block; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--ink); }
+    .wsp-secao .lc-txt small { display: block; margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+    .wsp-secao .lc-selo { margin-left: 6px; padding: 0; background: none; color: var(--ink-3); font-family: inherit; font-size: 13px; font-weight: 400; }
+    .wsp-secao .lc-ctrl { flex: none; display: flex; align-items: center; gap: 6px; }
+    .wsp-secao .wsp-papel { font-size: 13px; color: var(--ink-2); }
+
+    .lc-status { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-rotulo); color: var(--ink-2); white-space: nowrap; }
+    .lc-status > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
+    .lc-status.lc-tom-ok > i { background: var(--success); }
+
+    .lc-switch { position: relative; flex: none; width: 34px; height: 20px; padding: 0; border: 0; border-radius: var(--raio-10); background: var(--line-strong); cursor: pointer; transition: background var(--dur-normal); }
+    .lc-switch > span { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-knob); transition: transform var(--dur-normal); }
+    .lc-switch[aria-checked="true"] { background: var(--action); }
+    .lc-switch[aria-checked="true"] > span { transform: translateX(14px); }
+    .lc-switch:disabled { opacity: .45; cursor: default; }
+
+    .wsp-secao .lc-seletor {
+      max-width: 240px; min-height: 28px; height: 28px; padding: 0 24px 0 8px; border: 0; border-radius: var(--raio-8);
+      background-color: transparent;
+      background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+      background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%; background-size: 5px 5px; background-repeat: no-repeat;
+      color: var(--ink); font: inherit; font-size: 13px; -webkit-appearance: none; appearance: none; cursor: pointer;
+    }
+    .wsp-secao .lc-seletor:hover { background-color: var(--hover); }
+    .wsp-secao .lc-seletor:disabled { opacity: .55; cursor: default; }
+
+    .wsp-secao .bt {
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; margin: 0; padding: 0 12px;
+      border: 0; border-radius: var(--raio-full); background: var(--hover); color: var(--ink); font: inherit; font-size: 13px; font-weight: 400; white-space: nowrap; cursor: pointer;
+    }
+    .wsp-secao .bt:hover { background: var(--ativo); }
+    .wsp-secao .bt.pri { background: var(--action); color: var(--on-action); }
+    .wsp-secao .bt.pri:hover { opacity: .88; }
+    .wsp-secao .bt.wsp-texto { padding: 0 2px; background: none; font-weight: 500; color: var(--ink); }
+    .wsp-secao .bt.wsp-texto:hover { background: none; color: var(--ink-2); }
+    .wsp-secao .bt.fantasma { background: none; color: var(--ink-2); }
+    .wsp-secao .bt.fantasma:hover { background: var(--hover); color: var(--ink); }
+    .wsp-secao .bt.perigo { background: var(--hover); color: var(--danger); font-weight: 500; }
+    .wsp-secao .bt.perigo:hover { background: var(--ativo); }
+    .wsp-secao .bt:disabled { opacity: .45; cursor: default; }
+
+    .seg-sub { padding: 2px 14px 12px 54px; display: flex; flex-direction: column; gap: 8px; }
+    .seg-form { display: flex; gap: 8px; align-items: center; }
+    .seg-input {
+      flex: 1; min-width: 0; height: 32px; padding: 0 10px;
+      border: 1px solid var(--campo-borda); border-radius: var(--raio-10);
+      background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; outline: none;
+    }
+    .seg-input:focus { border-color: var(--focus-ring); }
+    .seg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .seg-chip {
+      display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 10px;
+      border-radius: var(--raio-full); background: var(--surface-raised); border: 1px solid var(--borda-sutil);
+      font-size: 12px; color: var(--ink);
+    }
+    .seg-chip button {
+      border: 0; background: none; color: var(--ink-3); cursor: pointer; padding: 0; width: 16px; height: 16px;
+      display: grid; place-items: center; border-radius: 50%; font-size: 13px; line-height: 1;
+    }
+    .seg-chip button:hover { background: var(--ativo); color: var(--ink); }
+
+    .seg-apps-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .seg-app-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px;
+      border: 1px solid var(--borda-sutil); border-radius: var(--raio-10); background: var(--surface);
+      font-size: 13px; color: var(--ink); cursor: pointer;
+    }
+    .seg-app-item:hover { background: var(--hover); }
+    .seg-app-item[data-ativo="false"] { color: var(--ink-3); }
+    .seg-app-check {
+      width: 16px; height: 16px; border-radius: 5px; border: 1px solid var(--line-strong);
+      display: grid; place-items: center; flex: none;
+    }
+    .seg-app-item[data-ativo="true"] .seg-app-check { background: var(--action); border-color: var(--action); color: var(--on-action); }
+
+    .wsp-av { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--raio-full); color: #fff; font-size: 11px; font-weight: 500; line-height: 16px; }
+    .wsp-av-c0 { background: #8B5CF6; }
+    .wsp-av-c1 { background: #F08A24; }
+    .wsp-av-c2 { background: #3B93F0; }
+    .wsp-av-c3 { background: #10AB61; }
+    .wsp-av-c4 { background: #E152B0; }
+
+    .wsp-erro { margin: 0; color: var(--danger); font-size: 12px; }
+    .wsp-so-ler { margin: 0; font-size: 13px; color: var(--ink-3); }
+    .wsp-historico ol { margin: 0; padding: 0; list-style: none; }
+    .wsp-historico li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; font-size: 13px; color: var(--ink-2); }
+    .wsp-historico time { flex: none; color: var(--ink-3); font-size: 12px; }
+    .lc-nota { margin: 0 2px; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
+
+    .cfg-modal.cfg-celular { width: 390px; height: 760px; flex-direction: column; border-radius: 28px; border: 4px solid var(--borda-forte); }
+    .cfg-modal.cfg-celular .espaco-nav,
+    .cfg-modal.cfg-celular .cfg-modal-topo { display: none; }
+    .cfg-modal.cfg-celular .espaco-conteudo { padding: 14px 16px 26px; }
+    .cfg-modal.cfg-celular .wsp-cab { padding-right: 0; }
+    .cfg-modal.cfg-celular .lc-linha { flex-wrap: wrap; padding: 12px 14px; }
+    .cfg-modal.cfg-celular .lc-txt small,
+    .cfg-modal.cfg-celular .lc-nota-curta { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cfg-modal.cfg-celular .lc-txt small.lc-aberto,
+    .cfg-modal.cfg-celular .lc-nota-curta.lc-aberto { white-space: normal; overflow: visible; }
+    .lc-saiba { position: relative; display: inline-block; margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+    .lc-saiba::after { content: ""; position: absolute; z-index: 1; left: -8px; right: -8px; top: 50%; height: 44px; transform: translateY(-50%); }
+
+    .cfg-modal.cfg-celular .seg-sub { padding: 2px 14px 14px 14px; }
+    .cfg-modal.cfg-celular .seg-apps-grade { grid-template-columns: 1fr; }
+    .cfg-modal.cfg-celular .wsp-secao .bt,
+    .cfg-modal.cfg-celular .wsp-secao .lc-seletor { min-height: 44px; }
+    .cfg-modal.cfg-celular .seg-input { height: 44px; font-size: 16px; }
+
+    .cfg-topo-cel { display: none; align-items: center; gap: 10px; padding: 12px 14px 8px; border-bottom: 1px solid var(--divisoria); background: var(--surface); flex: none; }
+    .cfg-modal.cfg-celular .cfg-topo-cel { display: flex; }
+    .cfg-redondo { width: 44px; height: 44px; border-radius: var(--raio-full); border: 0; background: var(--hover); color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+    .cfg-topo-tit { margin: 0; font-size: 17px; font-weight: 500; color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div class="preview-shell">
+    <div class="preview-bar">
+      <div>
+        <div class="preview-title">ADA-319 · Protótipo HTML v2 (Fidelidade <code>workspaces.css</code> + <code>ADA-254</code>)</div>
+        <div class="preview-sub">Sem divisória entre linhas, 13px/400, contagem <code>· N</code>, avatar 1 inicial, grupos e <code>Saiba mais</code> no 390 px.</div>
+      </div>
+      <div class="preview-ctrls">
+        <div class="ctrl-grp">
+          <button type="button" class="ctrl-bt ativo" data-ctrl="sec" data-val="seguranca">Segurança</button>
+          <button type="button" class="ctrl-bt" data-ctrl="sec" data-val="pessoas">Pessoas</button>
+        </div>
+        <div class="ctrl-grp">
+          <button type="button" class="ctrl-bt ativo" data-ctrl="role" data-val="admin">Admin</button>
+          <button type="button" class="ctrl-bt" data-ctrl="role" data-val="membro">Membro</button>
+        </div>
+        <div class="ctrl-grp">
+          <button type="button" class="ctrl-bt ativo" data-ctrl="theme" data-val="light">Claro</button>
+          <button type="button" class="ctrl-bt" data-ctrl="theme" data-val="dark">Escuro</button>
+        </div>
+        <div class="ctrl-grp">
+          <button type="button" class="ctrl-bt ativo" data-ctrl="device" data-val="desktop">Desktop</button>
+          <button type="button" class="ctrl-bt" data-ctrl="device" data-val="mobile">390 px</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="nod-root" class="nod-scope" data-nod-theme="light">
+      <div class="nod-stage">
+        <div id="cfg-modal" class="cfg-modal" role="dialog" aria-modal="true" aria-label="Configurações">
+          <div class="cfg-topo-cel">
+            <button type="button" class="cfg-redondo" title="Voltar" aria-label="Voltar para Configurações">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+            </button>
+            <h1 id="mobile-title" class="cfg-topo-tit">Segurança</h1>
+          </div>
+
+          <nav class="espaco-nav" aria-label="Seções das Configurações">
+            <label class="cfg-busca">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+              <input type="search" placeholder="Buscar ajustes" readonly />
+            </label>
+            <div class="espaco-itens">
+              <button type="button" class="espaco-item" disabled style="opacity:.7">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M2.5 6.5h11"/></svg>
+                <span>Workspace</span>
+              </button>
+              <button type="button" class="espaco-item" data-nav="pessoas">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6" cy="5.5" r="2.3"/><path d="M2 13c.4-2.3 2-3.6 4-3.6s3.6 1.3 4 3.6"/><path d="M10.6 3.4a2.2 2.2 0 0 1 0 4.2M12 9.6c1.1.5 1.8 1.6 2 3.4"/></svg>
+                <span>Pessoas</span>
+                <span id="nav-badge" class="badge-pend">2</span>
+              </button>
+              <button type="button" class="espaco-item" data-nav="seguranca" aria-current="page">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/><path d="M6.2 8.2l1.3 1.3 2.5-2.7"/></svg>
+                <span>Segurança</span>
+              </button>
+
+              <span class="espaco-nav-espaco"></span>
+              <button type="button" class="espaco-item" disabled style="opacity:.6">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2"/><path d="M6.9 1.8h2.2l.4 1.7 1.3.7 1.6-.6 1.1 1.9-1.3 1.2v1.5l1.3 1.2-1.1 1.9-1.6-.6-1.3.7-.4 1.7H6.9l-.4-1.7-1.3-.7-1.6.6-1.1-1.9 1.3-1.2V7.3L2.5 6.1l1.1-1.9 1.6.6 1.3-.7z"/></svg>
+                <span>Geral</span>
+              </button>
+              <button type="button" class="espaco-item" disabled style="opacity:.6">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 14a5.2 5.2 0 0110.4 0"/></svg>
+                <span>Conta</span>
+              </button>
+              <span class="espaco-nav-sep"></span>
+              <button type="button" class="espaco-item" disabled style="opacity:.6">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2l1.3 3.7L13 7l-3.7 1.3L8 12l-1.3-3.7L3 7l3.7-1.3z"/></svg>
+                <span>IA</span>
+              </button>
+              <button type="button" class="espaco-item" disabled style="opacity:.6">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4" height="4" rx="1"/><rect x="9.5" y="2.5" width="4" height="4" rx="1"/><rect x="2.5" y="9.5" width="4" height="4" rx="1"/><path d="M11.5 9.5v4M9.5 11.5h4"/></svg>
+                <span>Apps</span>
+              </button>
+            </div>
+          </nav>
+
+          <main class="espaco-conteudo">
+            <div class="cfg-modal-topo">
+              <button type="button" class="cfg-fechar" title="Fechar (Esc)" aria-label="Fechar">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+              </button>
+            </div>
+            <div id="conteudo-dinamico"></div>
+          </main>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const PUBLICOS = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com"]);
+
+    const estado = {
+      secao: "seguranca",
+      papel: "admin",
+      tema: "light",
+      device: "desktop",
+      historicoAberto: false,
+      saibaAbertos: new Set(),
+      erroDominio: "",
+      dominios: ["leapy.com.br"],
+      linkAprovacao: true,
+      criacaoBots: "admins",
+      proativas: true,
+      appsRestrito: true,
+      apps: [
+        { slug: "slack", nome: "Slack", ativo: true },
+        { slug: "linear", nome: "Linear", ativo: true },
+        { slug: "github", nome: "GitHub", ativo: true },
+        { slug: "gmail", nome: "Gmail", ativo: true },
+        { slug: "google-calendar", nome: "Google Calendar", ativo: false },
+        { slug: "notion", nome: "Notion", ativo: false }
+      ],
+      pendentes: [
+        { id: "p1", nome: "Camila Dias", email: "camila@leapy.test", quando: "pediu há 12 min", cor: "wsp-av-c4", inicial: "C" },
+        { id: "p2", nome: "Lucas Moura", email: "lucas@leapy.test", quando: "pediu há 2 h", cor: "wsp-av-c1", inicial: "L" }
+      ],
+      membros: [
+        { id: "m1", nome: "Marlon", email: "marlon@leapy.test", papel: "dono", quando: "entrou em 3 de nov", cor: "wsp-av-c0", inicial: "M", voce: false },
+        { id: "m2", nome: "Você", email: "ana@leapy.test", papel: "admin", quando: "entrou hoje", cor: "wsp-av-c2", inicial: "A", voce: true },
+        { id: "m3", nome: "Rafa Lima", email: "rafa@leapy.test", papel: "membro", quando: "entrou ontem", cor: "wsp-av-c3", inicial: "R", voce: false }
+      ],
+      historico: [
+        { frase: "Ana restringiu os apps permitidos (Slack, Linear, GitHub, Gmail)", dia: "hoje" },
+        { frase: "Ana mudou criação de bots para Só admins", dia: "hoje" },
+        { frase: "Marlon ligou aprovação para entrada por link", dia: "ontem" },
+        { frase: "Marlon definiu domínio permitido @leapy.com.br", dia: "ontem" }
+      ]
+    };
+
+    function registrarHistorico(frase) { estado.historico.unshift({ frase, dia: "agora" }); }
+    function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+
+    function detalheHtml(chave, texto, tipoCtrl) {
+      const mobile = estado.device === "mobile";
+      const base = tipoCtrl === "seletor" ? 14 : tipoCtrl === "html" ? 22 : tipoCtrl === "switch" ? 30 : 36;
+      if (!mobile || texto.length <= base) return `<small>${esc(texto)}</small>`;
+      const aberto = estado.saibaAbertos.has(chave);
+      return `<small class="${aberto ? "lc-aberto" : ""}">${esc(texto)}</small><button type="button" class="lc-saiba" data-saiba="${esc(chave)}" aria-expanded="${aberto}">${aberto ? "Menos" : "Saiba mais"}</button>`;
+    }
+
+    function notaGrupoHtml(chave, texto) {
+      const mobile = estado.device === "mobile";
+      if (!mobile || texto.length <= 36) return `<p class="lc-nota">${esc(texto)}</p>`;
+      const aberto = estado.saibaAbertos.has(chave);
+      return `<p class="lc-nota lc-nota-curta${aberto ? " lc-aberto" : ""}">${esc(texto)}</p><button type="button" class="lc-saiba" data-saiba="${esc(chave)}" aria-expanded="${aberto}">${aberto ? "Menos" : "Saiba mais"}</button>`;
+    }
+
+    function renderHistorico() {
+      if (!estado.historicoAberto) return "";
+      return `<section class="lc-grupo wsp-historico" aria-label="Histórico"><h3 class="lc-grupo-tit">Histórico</h3><ol class="lc-lista">${estado.historico.map((h) => `<li><span>${esc(h.frase)}</span><time>${esc(h.dia)}</time></li>`).join("")}</ol></section>`;
+    }
+
+    function renderSeguranca() {
+      const admin = estado.papel === "admin";
+      const ativos = estado.apps.filter((a) => a.ativo);
+      const modoTexto = { todos: "Todos", admins: "Só admins", desligado: "Desligado" }[estado.criacaoBots];
+      const dDominios = estado.dominios.length ? "Só e-mails destes domínios entram no workspace." : "Qualquer e-mail convidado pode entrar.";
+      const dLink = estado.linkAprovacao ? "Quem usa o link fica pendente até um admin aprovar em Pessoas." : "Quem tiver o link entra direto até o limite de usos.";
+      const dBots = admin ? "Vale para toda criação ou compartilhamento no workspace." : `Regra atual: ${modoTexto}.`;
+      const dPro = estado.proativas ? "Bots podem enviar avisos e mensagens sem pedido direto." : "Desligado para todo o workspace.";
+      const dApps = estado.appsRestrito ? `${ativos.length} liberados. O que fica fora some para membros e é recusado no servidor.` : "Todos os apps do catálogo estão liberados.";
+
+      return `
+        <section class="wsp-secao">
+          <div class="wsp-cab">
+            <div><h2>Segurança</h2><p class="intro">Leapy · ${estado.membros.length} pessoas</p></div>
+            ${admin ? `<span class="wsp-cab-acoes"><button type="button" class="bt fantasma wsp-texto" id="btn-hist">${estado.historicoAberto ? "Fechar histórico" : "Histórico"}</button></span>` : ""}
+          </div>
+          ${!admin ? `<p class="wsp-so-ler">Só o dono e os admins mudam as regras de segurança do workspace.</p>` : ""}
+          ${renderHistorico()}
+
+          <section class="lc-grupo">
+            <h3 class="lc-grupo-tit">Entrada e convites</h3>
+            <div class="lc-lista">
+              <div>
+                <div class="lc-linha">
+                  <span class="lc-ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"/><path d="M2.8 8h10.4M8 2.5a8 8 0 0 1 0 11M8 2.5a8 8 0 0 0 0 11"/></svg></span>
+                  <span class="lc-txt"><b>Domínios permitidos</b>${detalheHtml("seg-dom", dDominios, "html")}</span>
+                  <span class="lc-ctrl"><span class="lc-status ${estado.dominios.length ? "lc-tom-ok" : ""}"><i></i>${estado.dominios.length ? `${estado.dominios.length} ${estado.dominios.length === 1 ? "domínio" : "domínios"}` : "Sem restrição"}</span></span>
+                </div>
+                <div class="seg-sub">
+                  <div class="seg-chips">${estado.dominios.map((d) => `<span class="seg-chip">@${esc(d)}${admin ? `<button type="button" data-rm-dom="${esc(d)}" aria-label="Remover @${esc(d)}">×</button>` : ""}</span>`).join("")}</div>
+                  ${admin ? `<form id="form-dom" class="seg-form"><input id="inp-dom" class="seg-input" type="text" placeholder="empresa.com.br" autocomplete="off" /><button type="submit" class="bt">Adicionar</button></form>${estado.erroDominio ? `<p class="wsp-erro" role="alert">${esc(estado.erroDominio)}</p>` : ""}` : ""}
+                </div>
+              </div>
+              <div class="lc-linha">
+                <span class="lc-ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8"/><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/></svg></span>
+                <span class="lc-txt"><b>Aprovar entrada por link de convite</b>${detalheHtml("seg-link", dLink, "switch")}</span>
+                <span class="lc-ctrl"><button type="button" class="lc-switch" id="sw-link-aprov" role="switch" aria-checked="${estado.linkAprovacao}" ${!admin ? "disabled" : ""}><span></span></button></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="lc-grupo">
+            <h3 class="lc-grupo-tit">Bots e mensagens</h3>
+            <div class="lc-lista">
+              <div class="lc-linha">
+                <span class="lc-ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="10" height="8" rx="2.5"/><path d="M8 2.5v2M6 8.3h.1M10 8.3h.1"/></svg></span>
+                <span class="lc-txt"><b>Quem cria e compartilha bots</b>${detalheHtml("seg-bots", dBots, "seletor")}</span>
+                <span class="lc-ctrl"><select id="sel-criacao-bots" class="lc-seletor" ${!admin ? "disabled" : ""}><option value="todos" ${estado.criacaoBots === "todos" ? "selected" : ""}>Todos</option><option value="admins" ${estado.criacaoBots === "admins" ? "selected" : ""}>Só admins</option><option value="desligado" ${estado.criacaoBots === "desligado" ? "selected" : ""}>Desligado</option></select></span>
+              </div>
+              <div class="lc-linha">
+                <span class="lc-ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 9.5c0-2.5-1.2-4.5-4.5-4.5S3.5 7 3.5 9.5l-1 2h11l-1-2z"/><path d="M6.7 13a1.5 1.5 0 0 0 2.6 0"/></svg></span>
+                <span class="lc-txt"><b>Mensagens proativas dos bots</b>${detalheHtml("seg-pro", dPro, "switch")}</span>
+                <span class="lc-ctrl"><button type="button" class="lc-switch" id="sw-proativas" role="switch" aria-checked="${estado.proativas}" ${!admin ? "disabled" : ""}><span></span></button></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="lc-grupo">
+            <h3 class="lc-grupo-tit">Apps permitidos</h3>
+            <div class="lc-lista">
+              <div>
+                <div class="lc-linha">
+                  <span class="lc-ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg></span>
+                  <span class="lc-txt"><b>Restringir apps do workspace</b>${detalheHtml("seg-apps", dApps, "switch")}</span>
+                  <span class="lc-ctrl"><button type="button" class="lc-switch" id="sw-apps-restrito" role="switch" aria-checked="${estado.appsRestrito}" ${!admin ? "disabled" : ""}><span></span></button></span>
+                </div>
+                ${estado.appsRestrito ? `<div class="seg-sub"><div class="seg-apps-grade">${estado.apps.filter((a) => admin || a.ativo).map((a) => `<button type="button" class="seg-app-item" data-app="${esc(a.slug)}" data-ativo="${a.ativo}" ${!admin ? "disabled" : ""}><span>${esc(a.nome)}</span><span class="seg-app-check">${a.ativo ? `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>` : ""}</span></button>`).join("")}</div></div>` : ""}
+              </div>
+            </div>
+            ${notaGrupoHtml("seg-nota-chat", "Também funciona pelo chat (ex.: “só aceita e-mail @leapy.com.br”, “desliga mensagens proativas”).")}
+          </section>
+        </section>
+      `;
+    }
+
+    function linhaMembro(m, admin) {
+      const nomeVisivel = m.nome === "Você" ? "Ana" : m.nome;
+      const ctrl = admin && m.papel !== "dono" && !m.voce
+        ? `<select class="lc-seletor" data-papel="${esc(m.id)}" aria-label="Papel de ${esc(nomeVisivel)}"><option value="membro" ${m.papel === "membro" ? "selected" : ""}>Membro</option><option value="admin" ${m.papel === "admin" ? "selected" : ""}>Admin</option></select>`
+        : `<span class="wsp-papel">${{ dono: "Dono", admin: "Admin", membro: "Membro" }[m.papel]}</span>`;
+      return `<div class="lc-linha"><span class="wsp-av ${m.cor}" aria-hidden="true">${esc(m.inicial)}</span><span class="lc-txt"><b>${esc(nomeVisivel)}${m.voce ? `<code class="lc-selo">você</code>` : ""}</b>${detalheHtml(`mem-${m.id}`, `${m.email} · ${m.quando}`, "html")}</span><span class="lc-ctrl">${ctrl}</span></div>`;
+    }
+
+    function renderPessoas() {
+      const admin = estado.papel === "admin";
+      const donos = estado.membros.filter((m) => m.papel === "dono");
+      const admins = estado.membros.filter((m) => m.papel === "admin");
+      const membros = estado.membros.filter((m) => m.papel === "membro");
+
+      return `
+        <section class="wsp-secao">
+          <div class="wsp-cab">
+            <div><h2>Pessoas</h2><p class="intro">Leapy · ${estado.membros.length} pessoas</p></div>
+            ${admin ? `<span class="wsp-cab-acoes"><button type="button" class="bt fantasma wsp-texto" id="btn-hist">${estado.historicoAberto ? "Fechar histórico" : "Histórico"}</button><button type="button" class="bt">Convidar</button></span>` : ""}
+          </div>
+          ${!admin ? `<p class="wsp-so-ler">Só o dono e os admins convidam, aprovam pedidos e mudam papéis.</p>` : ""}
+          ${renderHistorico()}
+          ${admin && estado.pendentes.length ? `<section class="lc-grupo"><h3 class="lc-grupo-tit">Pedidos pelo link<span>${estado.pendentes.length}</span></h3><div class="lc-lista">${estado.pendentes.map((p) => `<div class="lc-linha"><span class="wsp-av ${p.cor}" aria-hidden="true">${esc(p.inicial)}</span><span class="lc-txt"><b>${esc(p.nome)}</b>${detalheHtml(`ped-${p.id}`, `${p.email} · ${p.quando}`, "html")}</span><span class="lc-ctrl"><button type="button" class="bt fantasma wsp-texto" data-recusar="${esc(p.id)}">Recusar</button><button type="button" class="bt pri" data-aprovar="${esc(p.id)}">Aprovar</button></span></div>`).join("")}</div></section>` : ""}
+          ${donos.length ? `<section class="lc-grupo"><h3 class="lc-grupo-tit">Dono</h3><div class="lc-lista">${donos.map((m) => linhaMembro(m, admin)).join("")}</div></section>` : ""}
+          ${admins.length ? `<section class="lc-grupo"><h3 class="lc-grupo-tit">Admins<span>${admins.length}</span></h3><div class="lc-lista">${admins.map((m) => linhaMembro(m, admin)).join("")}</div></section>` : ""}
+          ${membros.length ? `<section class="lc-grupo"><h3 class="lc-grupo-tit">Membros<span>${membros.length}</span></h3><div class="lc-lista">${membros.map((m) => linhaMembro(m, admin)).join("")}</div></section>` : ""}
+          <section class="lc-grupo"><div class="lc-lista"><div class="lc-linha"><span class="lc-txt"><b>Sair do Leapy</b>${detalheHtml("sair-ws", "Seus bots vão com você para o seu Pessoal.", "html")}</span><span class="lc-ctrl"><button type="button" class="bt perigo">Sair…</button></span></div></div></section>
+        </section>
+      `;
+    }
+
+    function render() {
+      const root = document.getElementById("nod-root");
+      const modal = document.getElementById("cfg-modal");
+      const badge = document.getElementById("nav-badge");
+      const mobTit = document.getElementById("mobile-title");
+
+      root.setAttribute("data-nod-theme", estado.tema);
+      modal.classList.toggle("cfg-celular", estado.device === "mobile");
+      badge.textContent = String(estado.pendentes.length);
+      badge.style.display = estado.pendentes.length && estado.papel === "admin" ? "inline-grid" : "none";
+      mobTit.textContent = estado.secao === "seguranca" ? "Segurança" : "Pessoas";
+
+      document.querySelectorAll("[data-nav]").forEach((el) => { el.setAttribute("aria-current", el.dataset.nav === estado.secao ? "page" : "false"); });
+      document.getElementById("conteudo-dinamico").innerHTML = estado.secao === "seguranca" ? renderSeguranca() : renderPessoas();
+
+      const hist = document.getElementById("btn-hist");
+      if (hist) hist.onclick = () => { estado.historicoAberto = !estado.historicoAberto; render(); };
+
+      document.querySelectorAll("[data-saiba]").forEach((b) => {
+        b.onclick = () => {
+          const k = b.dataset.saiba;
+          if (estado.saibaAbertos.has(k)) estado.saibaAbertos.delete(k);
+          else estado.saibaAbertos.add(k);
+          render();
+        };
+      });
+
+      const formDom = document.getElementById("form-dom");
+      if (formDom) {
+        formDom.onsubmit = (ev) => {
+          ev.preventDefault();
+          const val = (document.getElementById("inp-dom").value || "").trim().toLowerCase().replace(/^@/, "");
+          if (!val || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(val)) { estado.erroDominio = "Digite um domínio válido (ex.: empresa.com.br)."; render(); return; }
+          if (PUBLICOS.has(val)) { estado.erroDominio = `Domínio público (@${val}) não pode ser usado como domínio da empresa.`; render(); return; }
+          if (!estado.dominios.includes(val)) { estado.dominios.push(val); registrarHistorico(`Ana adicionou o domínio permitido @${val}`); }
+          estado.erroDominio = "";
+          render();
+        };
+      }
+
+      document.querySelectorAll("[data-rm-dom]").forEach((b) => {
+        b.onclick = () => { estado.dominios = estado.dominios.filter((x) => x !== b.dataset.rmDom); registrarHistorico(`Ana removeu o domínio permitido @${b.dataset.rmDom}`); render(); };
+      });
+      const swLink = document.getElementById("sw-link-aprov");
+      if (swLink) swLink.onclick = () => { estado.linkAprovacao = !estado.linkAprovacao; registrarHistorico(`Ana ${estado.linkAprovacao ? "ligou" : "desligou"} aprovação por link de convite`); render(); };
+      const selBots = document.getElementById("sel-criacao-bots");
+      if (selBots) selBots.onchange = () => { estado.criacaoBots = selBots.value; registrarHistorico(`Ana mudou criação de bots para ${{ todos: "Todos", admins: "Só admins", desligado: "Desligado" }[estado.criacaoBots]}`); render(); };
+      const swPro = document.getElementById("sw-proativas");
+      if (swPro) swPro.onclick = () => { estado.proativas = !estado.proativas; registrarHistorico(`Ana ${estado.proativas ? "ligou" : "desligou"} mensagens proativas dos bots`); render(); };
+      const swApps = document.getElementById("sw-apps-restrito");
+      if (swApps) swApps.onclick = () => { estado.appsRestrito = !estado.appsRestrito; registrarHistorico(`Ana ${estado.appsRestrito ? "ligou" : "desligou"} restrição de apps no workspace`); render(); };
+      document.querySelectorAll("[data-app]").forEach((b) => {
+        b.onclick = () => { if (estado.papel !== "admin") return; const app = estado.apps.find((x) => x.slug === b.dataset.app); if (app) { app.ativo = !app.ativo; registrarHistorico(`Ana ${app.ativo ? "liberou" : "bloqueou"} o app ${app.nome}`); render(); } };
+      });
+      document.querySelectorAll("[data-papel]").forEach((sel) => {
+        sel.onchange = () => { const m = estado.membros.find((x) => x.id === sel.dataset.papel); if (m) { m.papel = sel.value; registrarHistorico(`Ana mudou o papel de ${m.nome} para ${sel.value}`); render(); } };
+      });
+      document.querySelectorAll("[data-aprovar]").forEach((b) => {
+        b.onclick = () => {
+          const p = estado.pendentes.find((x) => x.id === b.dataset.aprovar);
+          if (!p) return;
+          estado.pendentes = estado.pendentes.filter((x) => x.id !== p.id);
+          estado.membros.push({ id: p.id, nome: p.nome, email: p.email, papel: "membro", quando: "entrou hoje", cor: p.cor, inicial: p.inicial, voce: false });
+          registrarHistorico(`Ana aprovou a entrada de ${p.nome} pelo link`);
+          render();
+        };
+      });
+      document.querySelectorAll("[data-recusar]").forEach((b) => {
+        b.onclick = () => {
+          const p = estado.pendentes.find((x) => x.id === b.dataset.recusar);
+          if (!p) return;
+          estado.pendentes = estado.pendentes.filter((x) => x.id !== p.id);
+          registrarHistorico(`Ana recusou a entrada de ${p.nome} pelo link`);
+          render();
+        };
+      });
+    }
+
+    document.querySelectorAll("[data-ctrl]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.ctrl, v = btn.dataset.val;
+        if (k === "sec") estado.secao = v;
+        if (k === "role") estado.papel = v;
+        if (k === "theme") estado.tema = v;
+        if (k === "device") estado.device = v;
+        document.querySelectorAll(`[data-ctrl="${k}"]`).forEach((x) => { x.classList.toggle("ativo", x.dataset.val === v); });
+        render();
+      };
+    });
+    document.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.dataset.nav === "seguranca" || btn.dataset.nav === "pessoas") {
+          estado.secao = btn.dataset.nav;
+          document.querySelectorAll('[data-ctrl="sec"]').forEach((x) => { x.classList.toggle("ativo", x.dataset.val === estado.secao); });
+          render();
+        }
+      };
+    });
+    render();
+  </script>
+</body>
+</html>

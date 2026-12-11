@@ -1,9 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import { MAX_OUTRAS_CONTAS } from "../../../domain/workspace-time.ts";
+import { textoDominioRecusado } from "../../../domain/workspace-seguranca.ts";
 import { ErroDeDominio } from "../../../domain/erro.ts";
 import type { Escopo } from "../../../shared/types.ts";
 import type { Quem, SessaoNova } from "../../../use-cases/conta.ts";
-import type { ServicoWorkspaces } from "../../../use-cases/workspaces-time.ts";
+import { ErroDominioWorkspace, type ServicoWorkspaces } from "../../../use-cases/workspaces-time.ts";
 import type { Ctx, CtxPublico, Metodo, Rota } from "../roteador.ts";
 import { assinar, cabecalhoCookieSessao, COOKIE_SESSAO, lerAssinado, PERMANENCIA_SESSAO_S } from "../sessao-cookie.ts";
 import type { GuardaSessao } from "../sessao-revogavel.ts";
@@ -60,7 +61,9 @@ function cabecalhoOutras(lista: Guardada[], segredo: string, seguro: boolean): s
  */
 export const MOTIVOS_WORKSPACE = new Set([
   "endereco_em_uso", "endereco_reservado", "endereco_formato", "vencido", "esgotado", "outro_email", "sozinho", "precisa_sucessor",
-  "nome_diferente", "convites por dia", "dominio_em_uso", "dominio_publico", "nome", "papel", "emails", "emails: muitos", "pessoal", "conta guardada expirou",
+  "nome_diferente", "convites por dia", "dominio_em_uso", "dominio_publico", "dominio_nao_permitido", "dominio_invalido", "dominios_demais",
+  "dominios", "seguranca", "criacao_bots", "link_aprovacao", "proativas", "apps_restrito", "apps_permitidos", "ja_resolvido",
+  "nome", "papel", "emails", "emails: muitos", "pessoal", "conta guardada expirou",
 ]);
 
 /** O erro de domínio com um motivo conhecido sai com `motivo`; o resto segue para o tratador geral. */
@@ -71,7 +74,8 @@ async function comMotivo(ctx: { json(status: number, corpo: unknown): void }, fn
     const causa = erro instanceof ErroDeDominio && typeof erro.cause === "string" ? erro.cause : null;
     if (!(erro instanceof ErroDeDominio) || !causa || !MOTIVOS_WORKSPACE.has(causa)) throw erro;
     const { status, mensagem } = TABELA_ERROS[erro.codigo];
-    ctx.json(status, { codigo: erro.codigo, mensagem, motivo: causa.replace(/[^a-z_]+/g, "_") });
+    const texto = erro instanceof ErroDominioWorkspace ? textoDominioRecusado(erro.dominiosPermitidos) : mensagem;
+    ctx.json(status, { codigo: erro.codigo, mensagem: texto, motivo: causa.replace(/[^a-z_]+/g, "_") });
   }
 }
 
@@ -225,6 +229,10 @@ export function rotasWorkspacesDaConta(d: DepsRotasWorkspaces): Rota[] {
     }),
     rota("POST", "/convite/aceitar", async (ctx, q, b) => {
       const r = await d.servico.aceitar(q, { token: b.token, conviteId: b.conviteId });
+      if ("pendente" in r && r.pendente) {
+        ctx.json(202, { pendente: true, tenantId: r.tenantId, workspace: r.workspace, pedidoId: r.pedidoId, mensagem: r.mensagem });
+        return;
+      }
       comSessao(ctx, q, r, { tenantId: r.tenantId, workspace: r.workspace, novo: r.novo });
     }),
     rota("POST", "/convite/recusar", async (ctx, q, b) => ctx.json(200, await d.servico.recusar(q, { conviteId: b.conviteId }))),
@@ -256,6 +264,12 @@ export function rotasWorkspaceAtual(s: ServicoWorkspaces): Rota[] {
     { metodo: "POST", acao: "workspace.passar_posse", padrao: /^\/workspace\/membros\/(?<pid>[^/]+)\/posse$/, async handler(c) { c.json(200, await s.passarPosse(c.escopo, pid(c))); } },
     { metodo: "POST", acao: "workspace.remover_membro", padrao: /^\/workspace\/membros\/(?<pid>[^/]+)\/remover$/, async handler(c) { c.json(200, await s.remover(c.escopo, pid(c))); } },
     { metodo: "POST", acao: "workspace.dominio", padrao: /^\/workspace\/dominio$/, async handler(c) { const b = await corpo(c); c.json(200, await s.dominio(c.escopo, { ligar: b.ligar })); } },
+    { metodo: "GET", padrao: /^\/workspace\/seguranca$/, async handler(c) { c.json(200, await s.seguranca(c.escopo)); } },
+    { metodo: "PUT", acao: "workspace.seguranca", padrao: /^\/workspace\/seguranca$/, async handler(c) { const b = await corpo(c); c.json(200, await s.definirSeguranca(c.escopo, { criacaoBots: b.criacaoBots, linkAprovacao: b.linkAprovacao, proativas: b.proativas, appsRestrito: b.appsRestrito, appsPermitidos: b.appsPermitidos })); } },
+    { metodo: "PUT", acao: "workspace.dominios", padrao: /^\/workspace\/seguranca\/dominios$/, async handler(c) { const b = await corpo(c); c.json(200, await s.definirDominios(c.escopo, { dominios: b.dominios })); } },
+    { metodo: "GET", padrao: /^\/workspace\/link\/pedidos$/, async handler(c) { c.json(200, { pedidos: await s.pedidosLink(c.escopo) }); } },
+    { metodo: "POST", acao: "workspace.aprovar_pedido_link", padrao: /^\/workspace\/link\/pedidos\/(?<id>[^/]+)\/aprovar$/, async handler(c) { c.json(200, await s.decidirPedidoLink(c.escopo, c.params.id!, true)); } },
+    { metodo: "POST", acao: "workspace.recusar_pedido_link", padrao: /^\/workspace\/link\/pedidos\/(?<id>[^/]+)\/recusar$/, async handler(c) { c.json(200, await s.decidirPedidoLink(c.escopo, c.params.id!, false)); } },
   ];
   return rotas.map((r) => (r.publica ? r : { ...r, handler: (c: Ctx) => comMotivo(c, () => r.handler(c)) }));
 }

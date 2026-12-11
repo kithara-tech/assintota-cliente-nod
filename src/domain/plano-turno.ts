@@ -353,6 +353,8 @@ export type EntradaPlano = {
   semFerramentasDoNod?: boolean;
   /** ADR-104 (revisão do PR #309): NOD_CRIAR_BOTS=0 tira criar_bots do catálogo dos bots comuns, o mesmo interruptor. */
   semCriarBots?: boolean;
+  /** ADA-319: seg_proativas desligado no workspace retira avisar_pessoa do catálogo. */
+  semProativas?: boolean;
   /**
    * NOD-351: NOD_CONTAS=1 põe abrir_conta no catálogo da conversa, da criação e da sala (onde a pessoa está falando com o
    * bot e o cartão aparece). Fora de rotina, delegação, ligação, peer e frente: ninguém está ali para preencher o cartão.
@@ -472,6 +474,7 @@ export function montarPlano(entrada: EntradaPlano): Omit<PlanoTurno, "tokenDeTur
     .filter((n) => (n !== "abrir_frentes" || podeAbrirTask(entrada.trabalho ?? null)) && (n !== "mandar_para_frente" || podeMandarParaTask(entrada.trabalho ?? null)))
     .filter((n) => !frente || !FERRAMENTAS_FORA_DA_FRENTE.includes(n))
     .filter((n) => n !== "remover_computador" || entrada.onboardingTexto === true)
+    .filter((n) => n !== "avisar_pessoa" || entrada.semProativas !== true)
     // ADR-190 (N): ajustar_navegador só com o navegador no plano (sem navegador, não há onde mudar).
     .filter((n) => n !== "ajustar_navegador" || entrada.navegador === true)
     // NOD-61 (revisões 2 e 3 do PR #594): pedido de outro bot (sobProcuracaoDe, herdado por frente/retomada/lote) não leva o

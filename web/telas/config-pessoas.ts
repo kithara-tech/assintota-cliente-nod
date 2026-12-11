@@ -1,4 +1,4 @@
-import type { ConviteDto, LinkDto, MembroDto, PapelDto, WorkspaceAtualDto } from "../../src/contracts/workspace-time.ts";
+import type { ConviteDto, LinkDto, MembroDto, PapelDto, PedidoLinkDto, WorkspaceAtualDto } from "../../src/contracts/workspace-time.ts";
 import { ICONE } from "../lib/icones.ts";
 import { grupoConfig, itemMenu, linhaConfig, menuLinha, seletorLinha } from "../lib/linha-config.ts";
 import type { TelaPessoas } from "../lib/pessoas-workspace.ts";
@@ -83,11 +83,14 @@ function campoDeConvite(t: TelaPessoas): string {
   const resultados = t.resultados.length
     ? `<ul class="wsp-resultados" role="status">${t.resultados.map((r) => `<li><span><b>${esc(r.email)}</b> ${esc(r.frase)}</span>${botaoTexto("wsp-tirar-resultado", "OK", { dados: { email: r.email }, classe: "sm fantasma", aria: `Tirar o aviso de ${r.email}` })}</li>`).join("")}</ul>`
     : "";
+  const notaDominios = t.dados?.politicas?.dominiosPermitidos?.length
+    ? ` · Aceita apenas ${t.dados.politicas.dominiosPermitidos.map((dom) => `@${dom}`).join(", ")}`
+    : "";
   return `<form class="wsp-convidar" data-form="wsp-convidar" novalidate>
     <label class="wsp-campo-emails"><span class="sr-only">E-mails para convidar</span><input id="wsp-emails" name="emails" type="text" inputmode="email" autocomplete="off" spellcheck="false" data-manter-foco="wsp-emails" placeholder="Digite ou cole e-mails" value="${esc(t.campo)}" />${papel}</label>
     <button type="submit" class="bt pri sm"${t.enviando ? " disabled" : ""}>${t.enviando ? "Convidando…" : "Convidar"}</button>
   </form>
-  <p class="wsp-papel-nota">${esc(O_QUE_PODE[t.papelConvite])}</p>
+  <p class="wsp-papel-nota">${esc(`${O_QUE_PODE[t.papelConvite]}${notaDominios}`)}</p>
   ${resultados}`;
 }
 
@@ -123,7 +126,7 @@ function linhaDoLink(d: WorkspaceAtualDto, t: TelaPessoas, agora: number): strin
     const f = t.linkForm;
     const dias = seletorLinha({ tipo: "seletor", acao: "wsp-link-dias", rotulo: "Vale por", opcoes: DIAS_DO_LINK.map((n) => ({ valor: String(n), rotulo: n === 1 ? "1 dia" : `${n} dias`, selecionado: n === f.dias })) });
     const limite = seletorLinha({ tipo: "seletor", acao: "wsp-link-limite", rotulo: "Até quantas pessoas", opcoes: LIMITES_DO_LINK.map((n) => ({ valor: String(n), rotulo: n === 1 ? "1 pessoa" : `${n} pessoas`, selecionado: n === f.limite })) });
-    return `<div class="lc-linha wsp-link-form"><span class="lc-ic" aria-hidden="true">${ic}</span><span class="lc-txt"><b>Link de convite</b><small>Quem entrar por ele entra como Membro</small>
+    return `<div class="lc-linha wsp-link-form"><span class="lc-ic" aria-hidden="true">${ic}</span><span class="lc-txt"><b>Link de convite</b><small>Quem entrar por ele entra como Membro${d.politicas?.linkAprovacao ? " e aguarda aprovação" : ""}</small>
       <span class="wsp-link-escolhas"><span>Vale por</span>${dias}<span>até</span>${limite}</span>
       <span class="wsp-acoes-linha">${botaoTexto("wsp-link-cancelar", "Cancelar", { classe: "sm fantasma" })}${botaoTexto("wsp-link-criar", "Criar link", { classe: "sm pri", desabilitado: t.ocupado })}</span></span></div>`;
   }
@@ -135,7 +138,7 @@ function linhaDoLink(d: WorkspaceAtualDto, t: TelaPessoas, agora: number): strin
   }
   // M01 (Paper 250 J2-2): o cartão diz o link (o título), uma linha curta (quem entrou e até quando) e tem UMA ação
   // primária, Copiar link; Desligar fica em texto, embaixo, longe do Copiar.
-  const detalhe = detalheDoLink(l, agora);
+  const detalhe = `${detalheDoLink(l, agora)}${d.politicas?.linkAprovacao ? " · exige aprovação" : ""}`;
   // 250 J2-2: copiado, o botão vira "✓ Copiado" em verde, sem a caixa (um clique copia de novo).
   const botaoCopiar = t.copiado
     ? `<button type="button" class="bt sm wsp-copiado" data-act="wsp-link-copiar">${ICONE_COPIADO}Copiado</button>`
@@ -143,6 +146,20 @@ function linhaDoLink(d: WorkspaceAtualDto, t: TelaPessoas, agora: number): strin
   const curto = l.url.replace(/^https?:\/\//, "");
   const desligar = `<p class="wsp-link-pe">${botaoTexto("wsp-link-desligar", "Desligar link", { classe: "sm fantasma wsp-texto" })}</p>`;
   return `${linhaConfig({ titulo: curto, detalhe, icone: ic, classe: "wsp-link", controle: { tipo: "html", html: botaoCopiar } })}${desligar}${t.copiado ? '<p class="sr-only" role="status">Link copiado</p>' : ""}`;
+}
+
+/** ADA-319: pedido de entrada pelo link aguardando decisão de dono/admin. */
+function linhaDoPedidoLink(p: PedidoLinkDto, ocupado: boolean, agora: number): string {
+  const papel = p.papel === "admin" ? "Admin" : "Membro";
+  const ic = htmlAvatarDaPessoa({ nome: p.nome, email: p.email, chave: p.email || p.id });
+  const ctrl = `${botaoTexto("wsp-pedido-recusar", "Recusar", { dados: { id: p.id }, classe: "sm fantasma", desabilitado: ocupado })}${botaoTexto("wsp-pedido-aprovar", "Aprovar", { dados: { id: p.id }, classe: "sm", desabilitado: ocupado })}`;
+  return linhaConfig({
+    titulo: p.nome || p.email,
+    detalhe: `${p.email} · pediu ${haQuantoTempo(p.criadoEm, agora)} · como ${papel}`,
+    icone: ic,
+    classe: "wsp-pedido-link",
+    controle: { tipo: "html", html: `<span class="wsp-pedido-acoes">${ctrl}</span>` },
+  });
 }
 
 /** A linha de uma pessoa: o papel (seletor só para quem gere; ninguém muda o dono) e o "…" (Remover, Passar a posse). */
@@ -210,6 +227,10 @@ export function renderPessoas(t: TelaPessoas, agora: number): string {
   const semDono = d.semDono && gestao
     ? `<div class="wsp-sem-dono" role="status"><span>O ${esc(d.nome)} está sem dono. Quem assume a posse decide quem fica com ele.</span>${botaoTexto("wsp-assumir", "Assumir a posse", { classe: "sm pri", desabilitado: t.ocupado })}</div>`
     : "";
+  const pedidosLista = d.pedidosLink ?? [];
+  const pedidos = gestao && pedidosLista.length
+    ? grupoConfig("Pedidos para entrar pelo link", pedidosLista.map((p) => linhaDoPedidoLink(p, t.ocupado, agora)), { contagem: pedidosLista.length })
+    : "";
   const convites = gestao && (d.convites.length || t.cancelados.length)
     ? grupoConfig("Convites", [...d.convites.map((c) => linhaDoConvite(c, t, agora)), ...t.cancelados.filter((c) => !d.convites.some((x) => x.id === c.id)).map(linhaCancelada)], { contagem: d.convites.length })
     : "";
@@ -223,6 +244,7 @@ export function renderPessoas(t: TelaPessoas, agora: number): string {
     ${semDono}
     ${historico(t)}
     ${gestao ? (t.convidando ? campoDeConvite(t) : "") : '<p class="lc-nota wsp-so-ler">Só o dono e os admins convidam e mudam papéis.</p>'}
+    ${pedidos}
     ${convites}
     ${t.convidando ? link : ""}
     ${donos.length ? grupoConfig("Dono", donos) : ""}

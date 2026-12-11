@@ -9,6 +9,7 @@ import { garantirGithubSemConfiguracao, guardarComposioGithub, guardarTokenGithu
 import { registrarConector } from "../../../use-cases/registrar-conector.ts";
 import { sondarConector, type SaidaSondarConector } from "../../../use-cases/sondar-conector.ts";
 import { aoConectarApp } from "../../../use-cases/ao-conectar-app.ts";
+import { exigirAppPermitido } from "../../../use-cases/politica-workspace.ts";
 import { criarClienteComposio, type EsquemaDeChave } from "../../integracoes/composio.ts";
 import { criarCatalogoComposio } from "../../integracoes/catalogo-composio.ts";
 import { chavePrivadaValida, criarTokenDeInstalacao } from "../../integracoes/github-app.ts";
@@ -189,6 +190,7 @@ export function rotasMarketplace(op: OpcoesRotasMarketplace): Rota[] {
      * e sondar são duas transações — a sonda decifra o env da linha já gravada.
      */
     { metodo: "POST", acao: "apps.github_token", padrao: /^\/marketplace\/github\/token$/, async handler(ctx) {
+      await op.dentro(ctx.escopo, (d) => exigirAppPermitido(d, SLUG_GITHUB));
       const body = await ctx.corpo() as { token?: unknown } | null;
       const token = await conferirTokenGithub(body?.token, op);
       const salvo = await op.dentro(ctx.escopo, (d) => guardarTokenGithub(d, { token, cifrar: op.cifrar, decifrar: op.decifrar }));
@@ -238,6 +240,7 @@ export function rotasMarketplace(op: OpcoesRotasMarketplace): Rota[] {
       const partes = separarChave(ctx.params.slug ?? "");
       if (!partes) throw new ErroDeDominio("nao_encontrado");
       const app = acharApp(partes.app);
+      await op.dentro(ctx.escopo, (d) => exigirAppPermitido(d, app.slug));
       const conta = partes.conta;
       if (conta && app.slug === SLUG_GITHUB) throw new ErroDeDominio("entrada_invalida");
       let rotulo: string | null = null;
@@ -312,6 +315,7 @@ export function rotasMarketplace(op: OpcoesRotasMarketplace): Rota[] {
     { metodo: "POST", acao: "apps.conectar_com_chave", padrao: /^\/marketplace\/(?<slug>[a-z0-9-]+)\/conectar-com-chave$/, async handler(ctx) {
       const app = acharApp(ctx.params.slug ?? "");
       if (app.slug === SLUG_GITHUB || app.slug === "paper") throw new ErroDeDominio("entrada_invalida");
+      await op.dentro(ctx.escopo, (d) => exigirAppPermitido(d, app.slug));
       const body = await ctx.corpo() as { campos?: unknown } | null;
       const cifrada = await op.dentro(ctx.escopo, (d) => d.repos.composio.chave());
       if (!cifrada) throw new ErroDeDominio("integracao_nao_configurada");
@@ -349,6 +353,7 @@ export function rotasMarketplace(op: OpcoesRotasMarketplace): Rota[] {
       const partes = separarChave(ctx.params.slug ?? "");
       if (!partes) throw new ErroDeDominio("nao_encontrado");
       const app = acharApp(partes.app);
+      await op.dentro(ctx.escopo, (d) => exigirAppPermitido(d, app.slug));
       const chaveDoConector = chaveDaConta(app.slug, partes.conta);
       const { cifrada, sessao } = await op.dentro(ctx.escopo, async (d) => ({ cifrada: await d.repos.composio.chave(), sessao: await d.repos.composio.sessao(chaveDoConector) }));
       if (!cifrada || !sessao) throw new ErroDeDominio("estado_invalido");
